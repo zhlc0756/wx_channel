@@ -206,6 +206,11 @@ func (app *App) Run() {
 		}
 	}()
 
+	// 微信 4.2+：视频号默认走 LiteApp 原生渲染，不经过代理，需切回网页路径
+	if os_env == "windows" {
+		app.applyFinderCompat(lifecycleCtx)
+	}
+
 	if err := app.initDownloadRecords(); err != nil {
 		utils.HandleError(err, "初始化下载记录系统")
 	} else {

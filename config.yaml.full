@@ -94,6 +94,14 @@ save_page_js: false
 # true: 启用后台自动监控，修改后需重启程序
 radar_enabled: false
 
+# ==================== 微信 4.2+ 视频号兼容 ====================
+# web: 启动时把微信 engineConfig.json 的 handleFinder 改为 false（首次修改前自动备份），
+#      让视频号回到网页路径以显示下载按钮；修改后需完全退出并重启微信
+# off: 不修改微信配置；恢复原设置可运行 wx_channel.exe --finder-mode restore
+# 命令行 --finder-mode 优先于环境变量 WX_CHANNEL_FINDER_MODE 与本配置
+finder_mode: web
+finder_config: ""   # 留空自动查找，或填写单个 engineConfig.json 的完整路径
+
 # ==================== 本地 MCP 数据访问 ====================
 
 # 是否启用本地只读 MCP 服务

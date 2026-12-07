@@ -5,15 +5,18 @@ import (
 	"os"
 	"wx_channel/internal/app"
 	"wx_channel/internal/config"
+	"wx_channel/internal/wxcompat"
 
 	"github.com/spf13/cobra"
 	"github.com/spf13/viper"
 )
 
 var (
-	cfgFile string
-	port    int
-	dev     string
+	cfgFile      string
+	port         int
+	dev          string
+	finderMode   string
+	finderConfig string
 )
 
 var rootCmd = &cobra.Command{
@@ -25,6 +28,21 @@ var rootCmd = &cobra.Command{
 		// 应用标志到配置
 		if port != 0 {
 			cfg.SetPort(port)
+		}
+		// 命令行优先于环境变量和 YAML
+		if cmd.Flags().Changed("finder-config") {
+			cfg.FinderConfig = finderConfig
+		}
+		if cmd.Flags().Changed("finder-mode") {
+			mode, err := wxcompat.NormalizeMode(finderMode)
+			if err != nil {
+				fmt.Println(err)
+				os.Exit(2)
+			}
+			if mode == wxcompat.ModeStatus || mode == wxcompat.ModeRestore {
+				os.Exit(app.RunFinderCommand(mode, cfg.FinderConfig))
+			}
+			cfg.FinderMode = mode
 		}
 
 		// 创建并运行应用
@@ -50,6 +68,8 @@ func init() {
 	rootCmd.PersistentFlags().StringVar(&cfgFile, "config", "", "config file (default is $HOME/.wx_channel/config.yaml)")
 	rootCmd.PersistentFlags().IntVarP(&port, "port", "p", 0, "Proxy server network port")
 	rootCmd.PersistentFlags().StringVarP(&dev, "dev", "d", "", "Proxy server network device")
+	rootCmd.Flags().StringVar(&finderMode, "finder-mode", "", "微信 4.2+ 视频号兼容: web | off | status(检查后退出) | restore(恢复原开关后退出)")
+	rootCmd.Flags().StringVar(&finderConfig, "finder-config", "", "engineConfig.json 路径，留空自动查找")
 
 	// 绑定标志到 viper
 	_ = viper.BindPFlag("port", rootCmd.PersistentFlags().Lookup("port"))

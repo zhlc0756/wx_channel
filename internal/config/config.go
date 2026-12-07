@@ -80,6 +80,11 @@ type Config struct {
 	// 功能开关
 	RadarEnabled bool `mapstructure:"radar_enabled"`
 
+	// 微信 4.2+ 视频号兼容模式：web 将 engineConfig.json 的 handleFinder 设为 false，
+	// 让视频号回到可注入的网页路径；off 不修改。FinderConfig 为空时自动查找。
+	FinderMode   string `mapstructure:"finder_mode"`
+	FinderConfig string `mapstructure:"finder_config"`
+
 	// 本地 MCP 数据访问
 	MCPEnabled bool   `mapstructure:"mcp_enabled"`
 	MCPPort    int    `mapstructure:"mcp_port"`
@@ -244,6 +249,8 @@ func setDefaults() {
 
 	// 功能默认值
 	viper.SetDefault("radar_enabled", false)
+	viper.SetDefault("finder_mode", "web")
+	viper.SetDefault("finder_config", "")
 
 	// 本地 MCP 默认只绑定回环地址，由应用运行时按 Port+2 选择端口。
 	viper.SetDefault("mcp_enabled", true)
@@ -308,6 +315,10 @@ download_filename_template: "" # 下载文件名模板，可用 {date} {datetime
 
 # === 功能开关（可选）===
 radar_enabled: false          # 是否启用对标雷达，修改后需重启程序
+
+# === 微信 4.2+ 视频号兼容（可选）===
+finder_mode: web              # web=自动切回网页版视频号以显示下载按钮; off=不修改微信配置
+finder_config: ""             # engineConfig.json 路径，留空自动查找
 `, DefaultCloudHubURL, viper.GetBool("auto_open_channels"), deviceID)
 
 		if err := os.WriteFile(configFile, []byte(simpleConfig), 0644); err != nil {
