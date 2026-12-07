@@ -38,6 +38,7 @@ type UploadHandler struct {
 	mergeSem        chan struct{}
 	wsHub           *websocket.Hub
 	activeDownloads sync.Map // map[string]context.CancelFunc
+	singleDownloads *singleDownloadStore
 }
 
 type DownloadVideoRequest struct {
@@ -327,6 +328,7 @@ func NewUploadHandler(cfg *config.Config, wsHub *websocket.Hub, gopeedService *s
 		chunkSem:        make(chan struct{}, ch),
 		mergeSem:        make(chan struct{}, mg),
 		wsHub:           wsHub,
+		singleDownloads: newSingleDownloadStore(),
 	}
 }
 
@@ -370,6 +372,12 @@ func (h *UploadHandler) Handle(Conn *SunnyNet.HttpConn) bool {
 		return true
 	}
 	if h.HandleCancelDownload(Conn) {
+		return true
+	}
+	if h.HandleDownloadStatus(Conn) {
+		return true
+	}
+	if h.HandleOpenFolder(Conn) {
 		return true
 	}
 	if h.HandleDownloadLive(Conn) {
@@ -425,6 +433,10 @@ func (h *UploadHandler) HandleCancelDownload(Conn *SunnyNet.HttpConn) bool {
 			utils.LogFileInfo("Found and executed cancel function for %s", videoId)
 		}
 		h.activeDownloads.Delete(videoId)
+		h.ensureSingleStore().update(videoId, func(st *SingleDownloadStatus) {
+			st.Status = "canceled"
+			st.Error = "已取消下载"
+		})
 		h.sendSuccessResponse(Conn)
 	} else {
 		utils.Warn("No active download found for %s to cancel", videoId)
@@ -1450,41 +1462,83 @@ func (h *UploadHandler) HandleDownloadVideo(Conn *SunnyNet.HttpConn) bool {
 		videoPath = utils.GenerateUniquePathWithSuffix(savePath, filename, requiredSuffix)
 	}
 
-	if req.VideoID != "" {
-		if _, exists := h.activeDownloads.Load(req.VideoID); exists {
-			h.sendJSONResponse(Conn, 200, map[string]interface{}{
-				"success": true,
-				"started": true,
-				"message": "下载任务已在后台进行中",
-			})
-			return true
-		}
+	// 为单视频下载分配稳定追踪 ID（若请求未携带 videoId，则生成临时任务 ID）
+	taskID := strings.TrimSpace(req.VideoID)
+	if taskID == "" {
+		taskID = "dl_" + utils.RandomString(10)
+	}
+
+	if _, exists := h.activeDownloads.Load(taskID); exists {
+		h.sendJSONResponse(Conn, 200, map[string]interface{}{
+			"success": true,
+			"started": true,
+			"videoId": taskID,
+			"saveDir": filepath.Dir(videoPath),
+			"message": "下载任务已在后台进行中",
+		})
+		return true
 	}
 
 	// 判断是否需要解密
 	needDecrypt := req.Key != ""
 
 	// 临时文件路径
-	tmpHint := req.VideoID
-	if strings.TrimSpace(tmpHint) == "" {
-		tmpHint = utils.RandomString(8)
-	}
-	tmpPath := utils.BuildTempDownloadPath(videoPath, tmpHint)
+	tmpPath := utils.BuildTempDownloadPath(videoPath, taskID)
 
-	// 进度回调
-	var lastLogTime time.Time
+	h.ensureSingleStore().set(taskID, SingleDownloadStatus{
+		VideoID: taskID,
+		Title:   req.Title,
+		Status:  "downloading",
+	})
+
+	// 进度回调：WS 250ms 节流以提供顺滑进度与实时速度，文件日志维持 1s 节流
+	var (
+		lastLogTime    time.Time
+		lastWSTime     time.Time
+		lastSpeedTime  time.Time
+		lastDownloaded int64
+		lastSpeed      float64
+	)
 	onProgress := func(progress float64, downloaded int64, total int64) {
-		// 每秒打印一次日志，避免刷屏
 		now := time.Now()
+		percentage := progress * 100
+		if percentage < 0 {
+			percentage = 0
+		} else if percentage > 100 {
+			percentage = 100
+		}
+
+		if lastSpeedTime.IsZero() {
+			lastSpeedTime = now
+			lastDownloaded = downloaded
+		} else if dt := now.Sub(lastSpeedTime).Seconds(); dt >= 0.2 {
+			delta := downloaded - lastDownloaded
+			if delta >= 0 {
+				lastSpeed = float64(delta) / dt
+			}
+			lastSpeedTime = now
+			lastDownloaded = downloaded
+		}
+
 		if now.Sub(lastLogTime) >= time.Second {
-			// 转换为MB
 			downloadedMB := float64(downloaded) / (1024 * 1024)
 			totalMB := float64(total) / (1024 * 1024)
-			percentage := progress * 100
-
 			utils.LogFileInfo("📥 [视频下载] 进度: %.2f%% (%.2f/%.2f MB)", percentage, downloadedMB, totalMB)
+			lastLogTime = now
+		}
 
-			// 发送 WebSocket 事件
+		if lastWSTime.IsZero() || now.Sub(lastWSTime) >= 250*time.Millisecond || progress >= 1.0 {
+			h.ensureSingleStore().update(taskID, func(st *SingleDownloadStatus) {
+				if st.Status == "completed" || st.Status == "failed" || st.Status == "canceled" {
+					return
+				}
+				st.Title = req.Title
+				st.Status = "downloading"
+				st.Percentage = percentage
+				st.Downloaded = downloaded
+				st.Total = total
+				st.Speed = lastSpeed
+			})
 			if h.wsHub != nil {
 				// api_client.js 只识别 type='cmd'
 				h.wsHub.Broadcast(map[string]interface{}{
@@ -1492,28 +1546,46 @@ func (h *UploadHandler) HandleDownloadVideo(Conn *SunnyNet.HttpConn) bool {
 					"data": map[string]interface{}{
 						"action": "download_progress",
 						"payload": map[string]interface{}{
-							"videoId":    req.VideoID,
+							"videoId":    taskID,
+							"title":      req.Title,
+							"stage":      "downloading",
 							"percentage": percentage, // 前端 expect "percentage"
 							"downloaded": downloaded,
 							"total":      total,
-							"speed":      0,
+							"speed":      lastSpeed,
 						},
 					},
 				})
 			}
-			lastLogTime = now
+			lastWSTime = now
 		}
 	}
 
 	ctx, cancel := context.WithCancel(context.Background())
-	if req.VideoID != "" {
-		h.activeDownloads.Store(req.VideoID, cancel)
-	}
+	h.activeDownloads.Store(taskID, cancel)
 
-	go func(req DownloadVideoRequest, videoPath, tmpPath, downloadsDir string, needDecrypt bool, cancel context.CancelFunc) {
+	go func(req DownloadVideoRequest, taskID, videoPath, tmpPath, downloadsDir string, needDecrypt bool, cancel context.CancelFunc) {
 		defer cancel()
-		if req.VideoID != "" {
-			defer h.activeDownloads.Delete(req.VideoID)
+		defer h.activeDownloads.Delete(taskID)
+
+		recordFailed := func(errMsg string, canceled bool) {
+			status := "failed"
+			if canceled {
+				status = "canceled"
+			}
+			h.ensureSingleStore().update(taskID, func(st *SingleDownloadStatus) {
+				st.Title = req.Title
+				st.Status = status
+				st.Error = errMsg
+			})
+			if h.wsHub != nil {
+				h.wsHub.BroadcastCommand("download_failed", map[string]interface{}{
+					"videoId":  taskID,
+					"title":    req.Title,
+					"error":    errMsg,
+					"canceled": canceled,
+				})
+			}
 		}
 
 		downloadCtx, downloadCancel := context.WithTimeout(ctx, 30*time.Minute)
@@ -1558,17 +1630,20 @@ func (h *UploadHandler) HandleDownloadVideo(Conn *SunnyNet.HttpConn) bool {
 
 		actualPath, err := h.gopeedService.DownloadSync(downloadCtx, req.VideoURL, tmpPath, connections, reqHeaders, onProgress)
 		if err != nil {
-			utils.Error("❌ [视频下载] 下载失败: %v", err)
+			canceled := ctx.Err() == context.Canceled || downloadCtx.Err() == context.Canceled
+			if canceled {
+				utils.Info("⏹️ [视频下载] 已取消: %s", req.Title)
+			} else {
+				utils.Error("❌ [视频下载] 下载失败: %v", err)
+			}
 			if actualPath != "" {
 				_ = os.Remove(actualPath)
 			}
-			if h.wsHub != nil {
-				h.wsHub.BroadcastCommand("download_failed", map[string]interface{}{
-					"videoId": req.VideoID,
-					"title":   req.Title,
-					"error":   err.Error(),
-				})
+			errText := err.Error()
+			if canceled {
+				errText = "已取消下载"
 			}
+			recordFailed(errText, canceled)
 			return
 		}
 		if actualPath == "" {
@@ -1579,41 +1654,47 @@ func (h *UploadHandler) HandleDownloadVideo(Conn *SunnyNet.HttpConn) bool {
 		if err != nil || stat.Size() == 0 {
 			utils.Error("❌ [视频下载] 下载文件无效")
 			_ = os.Remove(actualPath)
-			if h.wsHub != nil {
-				h.wsHub.BroadcastCommand("download_failed", map[string]interface{}{
-					"videoId": req.VideoID,
-					"title":   req.Title,
-					"error":   "下载文件无效",
-				})
-			}
+			recordFailed("下载文件无效", false)
 			return
 		}
 
 		if err := validateOriginalDownloadSize(mode, req.ExpectedSize, stat.Size()); err != nil {
 			utils.Error("❌ [视频下载] 下载大小校验失败: %v", err)
 			_ = os.Remove(actualPath)
-			if h.wsHub != nil {
-				h.wsHub.BroadcastCommand("download_failed", map[string]interface{}{
-					"videoId": req.VideoID,
-					"title":   req.Title,
-					"error":   err.Error(),
-				})
-			}
+			recordFailed(err.Error(), false)
 			return
 		}
 
 		if needDecrypt {
+			h.ensureSingleStore().update(taskID, func(st *SingleDownloadStatus) {
+				st.Title = req.Title
+				st.Status = "decrypting"
+				st.Percentage = 100
+				st.Downloaded = stat.Size()
+				st.Total = stat.Size()
+			})
+			if h.wsHub != nil {
+				h.wsHub.Broadcast(map[string]interface{}{
+					"type": "cmd",
+					"data": map[string]interface{}{
+						"action": "download_progress",
+						"payload": map[string]interface{}{
+							"videoId":    taskID,
+							"title":      req.Title,
+							"stage":      "decrypting",
+							"percentage": 100.0,
+							"downloaded": stat.Size(),
+							"total":      stat.Size(),
+							"speed":      0,
+						},
+					},
+				})
+			}
 			utils.LogFileInfo("🔐 [视频下载] 开始解密...")
 			if err := utils.DecryptFileInPlace(actualPath, req.Key, "", 0); err != nil {
 				utils.Error("❌ [视频下载] 解密失败: %v", err)
 				_ = os.Remove(actualPath)
-				if h.wsHub != nil {
-					h.wsHub.BroadcastCommand("download_failed", map[string]interface{}{
-						"videoId": req.VideoID,
-						"title":   req.Title,
-						"error":   fmt.Sprintf("解密失败: %v", err),
-					})
-				}
+				recordFailed(fmt.Sprintf("解密失败: %v", err), false)
 				return
 			}
 			utils.LogFileInfo("✓ [视频下载] 解密完成")
@@ -1623,13 +1704,7 @@ func (h *UploadHandler) HandleDownloadVideo(Conn *SunnyNet.HttpConn) bool {
 		if err != nil {
 			_ = os.Remove(actualPath)
 			utils.Error("❌ [视频下载] 重命名文件失败: %v", err)
-			if h.wsHub != nil {
-				h.wsHub.BroadcastCommand("download_failed", map[string]interface{}{
-					"videoId": req.VideoID,
-					"title":   req.Title,
-					"error":   fmt.Sprintf("重命名文件失败: %v", err),
-				})
-			}
+			recordFailed(fmt.Sprintf("重命名文件失败: %v", err), false)
 			return
 		}
 		if finalPath != videoPath {
@@ -1674,9 +1749,22 @@ func (h *UploadHandler) HandleDownloadVideo(Conn *SunnyNet.HttpConn) bool {
 			}
 		}
 
+		h.ensureSingleStore().set(taskID, SingleDownloadStatus{
+			VideoID:      taskID,
+			Title:        req.Title,
+			Status:       "completed",
+			Percentage:   100,
+			Downloaded:   stat.Size(),
+			Total:        stat.Size(),
+			Path:         finalPath,
+			RelativePath: relativePath,
+			Size:         fileSize,
+			Decrypted:    needDecrypt,
+		})
+
 		if h.wsHub != nil {
 			h.wsHub.BroadcastCommand("download_complete", map[string]interface{}{
-				"videoId":      req.VideoID,
+				"videoId":      taskID,
 				"title":        req.Title,
 				"path":         finalPath,
 				"relativePath": relativePath,
@@ -1684,11 +1772,13 @@ func (h *UploadHandler) HandleDownloadVideo(Conn *SunnyNet.HttpConn) bool {
 				"decrypted":    needDecrypt,
 			})
 		}
-	}(req, videoPath, tmpPath, downloadsDir, needDecrypt, cancel)
+	}(req, taskID, videoPath, tmpPath, downloadsDir, needDecrypt, cancel)
 
 	h.sendJSONResponse(Conn, 200, map[string]interface{}{
 		"success": true,
 		"started": true,
+		"videoId": taskID,
+		"saveDir": filepath.Dir(videoPath),
 		"message": "下载任务已在后台启动",
 	})
 	return true
