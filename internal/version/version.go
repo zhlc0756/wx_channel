@@ -1,7 +1,7 @@
 package version
 
 // Current is the current application version
-const Current = "5.7.20"
+const Current = "5.7.23"
 
 // Repo is the GitHub repository path
-const Repo = "nobiyou/wx_channel"
+const Repo = "zhlc0756/wx_channel"

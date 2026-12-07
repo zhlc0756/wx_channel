@@ -21,11 +21,11 @@ func TestReleaseHighlightsMatchCurrentVersion(t *testing.T) {
 
 	joined := strings.Join(releaseHighlights[:], "\n")
 	for _, expected := range []string{
-		"个人主页",
-		"下载操作",
-		"下载结果",
-		"批量结果",
-		"其他操作",
+		"微信 4.2+ 兼容",
+		"单视频进度浮窗",
+		"保存路径提示",
+		"断线兜底同步",
+		"兼容管理命令",
 	} {
 		if !strings.Contains(joined, expected) {
 			t.Fatalf("release highlights missing %q", expected)
@@ -57,7 +57,7 @@ func TestPrintTitleShowsStartupIdentityAndReleaseHighlights(t *testing.T) {
 	if !strings.Contains(rendered, "微信视频号下载助手 v"+version.Current) {
 		t.Fatalf("startup title does not show current release version: %q", rendered)
 	}
-	if !strings.Contains(rendered, "项目地址：https://github.com/nobiyou/wx_channel") {
+	if !strings.Contains(rendered, "项目地址：https://github.com/"+version.Repo) {
 		t.Fatalf("startup title does not show the project address: %q", rendered)
 	}
 	if !strings.Contains(rendered, "v"+version.Current+" 更新要点") {

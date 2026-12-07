@@ -1,0 +1,156 @@
+name: Release
+
+on:
+  push:
+    tags:
+      - 'v*'
+  workflow_dispatch:
+    inputs:
+      tag:
+        description: 'Release tag (e.g. v5.7.23)'
+        required: true
+        default: 'v5.7.23'
+
+permissions:
+  contents: write
+
+jobs:
+  build-and-release:
+    name: Build & Publish Windows Release
+    runs-on: windows-latest
+    env:
+      CGO_ENABLED: '1'
+      CC: gcc
+      GOTOOLCHAIN: local
+      GOFLAGS: -tags=zombiezen_sqlite
+      CGO_CFLAGS: -O2 -g -std=gnu11
+
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Resolve release tag
+        id: meta
+        shell: pwsh
+        run: |
+          if ("${{ github.event_name }}" -eq "workflow_dispatch") {
+            $tag = "${{ inputs.tag }}".Trim()
+          } else {
+            $tag = "${{ github.ref_name }}".Trim()
+          }
+          if (-not $tag) { throw "Release tag is empty" }
+          "tag=$tag" | Out-File -FilePath $env:GITHUB_OUTPUT -Append -Encoding utf8
+          Write-Host "Release tag: $tag"
+
+      - name: Set up Go
+        uses: actions/setup-go@v5
+        with:
+          go-version-file: go.mod
+
+      - name: Set up Node.js
+        uses: actions/setup-node@v4
+        with:
+          node-version: '24'
+
+      - name: Set up Windows C compiler
+        uses: msys2/setup-msys2@v2
+        with:
+          msystem: MINGW64
+          path-type: inherit
+          install: mingw-w64-x86_64-gcc
+
+      - name: Run Go tests
+        shell: msys2 {0}
+        run: go test -mod=readonly ./...
+
+      - name: Run JavaScript tests
+        shell: pwsh
+        run: node --test internal/assets/inject/*.test.js web/js/*.test.js
+
+      - name: Configure standard edition defaults
+        shell: pwsh
+        run: |
+          $cfg = "internal/config/config.go"
+          $text = [System.IO.File]::ReadAllText($cfg, [System.Text.UTF8Encoding]::new($false))
+          $text = [regex]::Replace($text, 'viper\.SetDefault\("cloud_enabled",\s*true\)', 'viper.SetDefault("cloud_enabled", false)')
+          $text = [regex]::Replace($text, 'viper\.SetDefault\("auto_open_channels",\s*true\)', 'viper.SetDefault("auto_open_channels", false)')
+          [System.IO.File]::WriteAllText($cfg, $text, [System.Text.UTF8Encoding]::new($false))
+
+      - name: Build Windows x64 binary
+        shell: msys2 {0}
+        run: |
+          mkdir -p dist
+          go build -mod=readonly -tags=zombiezen_sqlite -ldflags="-s -w" -o "dist/wx_channel_${{ steps.meta.outputs.tag }}.exe" .
+
+      - name: Package ZIP and checksums
+        shell: pwsh
+        run: |
+          $tag = "${{ steps.meta.outputs.tag }}"
+          $exePath = "dist/wx_channel_${tag}.exe"
+          $zipPath = "dist/wx_channel_${tag}.zip"
+          $stage = "dist/pkg"
+
+          New-Item -ItemType Directory -Force -Path $stage | Out-Null
+          Copy-Item $exePath (Join-Path $stage "wx_channel.exe") -Force
+          foreach ($f in @("README.md", "config.yaml.example", "config.yaml.full", "mcp.json.example", "mcp.codex.toml.example", "mcp.dsh.yaml.example")) {
+            if (Test-Path $f) { Copy-Item $f $stage -Force }
+          }
+          if (Test-Path "web") { Copy-Item "web" (Join-Path $stage "web") -Recurse -Force }
+
+          Compress-Archive -Path (Join-Path $stage "*") -DestinationPath $zipPath -Force
+          Remove-Item $stage -Recurse -Force
+
+          $lines = @()
+          foreach ($asset in @($exePath, $zipPath)) {
+            $hash = (Get-FileHash -Algorithm SHA256 -Path $asset).Hash.ToLowerInvariant()
+            $name = Split-Path -Leaf $asset
+            $lines += "$hash  $name"
+          }
+          [System.IO.File]::WriteAllLines("dist/SHA256SUMS.txt", $lines, [System.Text.UTF8Encoding]::new($false))
+          Get-Content "dist/SHA256SUMS.txt"
+
+      - name: Create or update GitHub Release
+        shell: pwsh
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          $tag = "${{ steps.meta.outputs.tag }}"
+          $notes = @'
+          ## wx_channel __TAG__
+
+          ### 主要更新
+          - **微信 4.2+ 视频号兼容模式**：启动时自动将 `engineConfig.json` 的 `featureSwitch.handleFinder` 切换为 `false`（首次修改前自动备份为 `.wx-channel.bak`），并定时检测防止微信资源更新重置；新增 `--finder-mode status` / `--finder-mode restore` 管理命令。
+          - **单视频下载进度浮窗**：页面右下角实时展示下载进度、已下载/总大小、实时速度和解密阶段提示，支持中途取消。
+          - **保存路径与一键打开**：下载完成或跳过已存在视频后直接展示完整本地路径，支持「打开文件夹」与「复制路径」，并带 WebSocket 瞬断自动轮询兜底。
+          - **标准版开箱即用**：默认关闭未使用的本地云端连接重试，减少无关日志刷屏。
+
+          ### 使用步骤
+          1. **先完全退出微信**（含托盘图标）
+          2. 解压 `wx_channel___TAG__.zip`，以**管理员身份**运行 `wx_channel.exe`
+          3. 重新打开并登录微信，进入视频号即可看到下载按钮与进度浮窗
+          '@
+          $notes = $notes.Replace('__TAG__', $tag)
+          $notesFile = "dist/RELEASE_NOTES.md"
+          [System.IO.File]::WriteAllText($notesFile, $notes, [System.Text.UTF8Encoding]::new($false))
+
+          $assets = @(
+            "dist/wx_channel_${tag}.exe",
+            "dist/wx_channel_${tag}.zip",
+            "dist/SHA256SUMS.txt"
+          )
+
+          $prevEap = $ErrorActionPreference
+          $ErrorActionPreference = 'Continue'
+          gh release view $tag *> $null
+          $exists = ($LASTEXITCODE -eq 0)
+          $ErrorActionPreference = $prevEap
+
+          if ($exists) {
+            gh release edit $tag --title "wx_channel $tag" --notes-file $notesFile
+            if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+            gh release upload $tag @assets --clobber
+            if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          } else {
+            gh release create $tag @assets --title "wx_channel $tag" --notes-file $notesFile
+            if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          }

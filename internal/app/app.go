@@ -33,6 +33,7 @@ import (
 	"wx_channel/internal/services"
 	"wx_channel/internal/storage"
 	"wx_channel/internal/utils"
+	"wx_channel/internal/version"
 	"wx_channel/internal/websocket"
 	"wx_channel/pkg/certificate"
 	"wx_channel/pkg/proxy"
@@ -553,8 +554,9 @@ func (app *App) printTitle() {
 	fmt.Println("  ╚══╝╚══╝ ╚═╝  ╚═╝     ╚═════╝╚═╝  ╚═╝╚═╝  ╚═╝╚═╝  ╚═══╝╚═╝  ╚═══╝╚══════╝╚══════╝")
 	color.Unset()
 
+	projectURL := "https://github.com/" + version.Repo
 	color.Yellow("    微信视频号下载助手 v%s", app.Cfg.Version)
-	color.Yellow("    项目地址：https://github.com/nobiyou/wx_channel")
+	color.Yellow("    项目地址：%s", projectURL)
 	color.Green("    v%s 更新要点：", app.Cfg.Version)
 	for _, highlight := range releaseHighlights {
 		color.Green("    • %s", highlight)
@@ -562,7 +564,7 @@ func (app *App) printTitle() {
 	fmt.Println()
 
 	// 启动摘要同时写入文件，便于排查用户使用的具体版本。
-	utils.LogFileInfo("项目地址：https://github.com/nobiyou/wx_channel")
+	utils.LogFileInfo("项目地址：%s", projectURL)
 	for _, highlight := range releaseHighlights {
 		utils.LogFileInfo("v%s 更新要点：%s", app.Cfg.Version, highlight)
 	}
