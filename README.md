@@ -1,325 +1,291 @@
 # 微信视频号下载助手
 
 <p align="center">
-  <a href="https://github.com/nobiyou/wx_channel/releases"><img src="https://img.shields.io/github/v/release/nobiyou/wx_channel?style=flat-square&label=Version" alt="Release"></a>
-  <a href="https://github.com/nobiyou/wx_channel/releases"><img src="https://img.shields.io/github/release-date/nobiyou/wx_channel?style=flat-square&label=Released" alt="Release Date"></a>
-  <img src="https://img.shields.io/badge/Go-1.23+-00ADD8.svg?style=flat-square&logo=go">
+  <a href="https://github.com/zhlc0756/wx_channel/releases"><img src="https://img.shields.io/github/v/release/zhlc0756/wx_channel?style=flat-square&label=Version" alt="Release"></a>
+  <a href="https://github.com/zhlc0756/wx_channel/releases"><img src="https://img.shields.io/github/release-date/zhlc0756/wx_channel?style=flat-square&label=Released" alt="Release Date"></a>
+  <img src="https://img.shields.io/badge/Go-1.24+-00ADD8.svg?style=flat-square&logo=go">
   <img src="https://img.shields.io/badge/Platform-Windows-lightgrey.svg?style=flat-square">
-  <img src="https://img.shields.io/github/license/nobiyou/wx_channel?style=flat-square" alt="License">
-  <a href="https://github.com/nobiyou/wx_channel/stargazers"><img src="https://img.shields.io/github/stars/nobiyou/wx_channel?style=flat-square" alt="Stars"></a>
+  <a href="LICENSE"><img src="https://img.shields.io/github/license/zhlc0756/wx_channel?style=flat-square" alt="License"></a>
 </p>
 
 <p align="center">
-  <b>一键下载微信视频号所有页面视频，支持批量下载、加密视频解密、自动去重</b>
+  <b>在微信视频号页面上直接下载视频，支持批量下载、加密视频自动解密与自动去重</b>
 </p>
 
-<p align="center">
-  <a href="#-快速开始">快速开始</a> •
-  <a href="#-核心功能">核心功能</a> •
-  <a href="#-使用场景">使用场景</a> •
-  <a href="#-文档">文档</a> •
-  <a href="#-支持项目">支持项目</a>
-</p>
+> 本项目基于原作者 [nobiyou](https://github.com/nobiyou) 的 [wx_channel](https://github.com/nobiyou/wx_channel) 修改而来，详见文末 [来源与致谢](#来源与致谢)。
 
----
+## 目录
 
+- [环境要求](#环境要求)
+- [快速开始](#快速开始)
+- [微信 4.2+ 兼容说明](#微信-42-兼容说明)
+- [核心功能](#核心功能)
+- [界面预览](#界面预览)
+- [安装方式](#安装方式)
+- [命令行与配置](#命令行与配置)
+- [文档](#文档)
+- [更新记录](#更新记录)
+- [常见问题](#常见问题)
+- [免责声明](#免责声明)
+- [许可证](#许可证)
+- [来源与致谢](#来源与致谢)
 
-## ✨ 为什么选择这个工具？
+## 环境要求
 
-### 😫 你是否遇到过这些问题？
+| 项目 | 要求 |
+| --- | --- |
+| 操作系统 | Windows 10 / 11 x64 |
+| 微信 | 桌面版 4.x（4.2.1.11 已实测通过） |
+| 权限 | 需要管理员权限（安装根证书、加载网络驱动） |
+| 运行时依赖 | **无**。发布包为静态链接单文件，不需要额外的 VC++ / MinGW 运行库 |
 
-- ❌ 视频号视频无法直接下载保存
-- ❌ 想批量下载某个作者的所有视频，但只能一个个点
-- ❌ 加密视频下载后无法播放
-- ❌ 需要保存视频做备份或二次创作
-- ❌ 想离线观看喜欢的视频内容
+## 快速开始
 
-### ✅ 这个工具帮你解决
+1. **下载并解压**
 
-- ✅ **一键下载**：点击即可下载，无需复杂操作
-- ✅ **批量处理**：支持批量下载，一次搞定几十上百个视频
-- ✅ **自动解密**：加密视频自动解密，下载即可播放
-- ✅ **智能去重**：自动识别已下载视频，避免重复
-- ✅ **无感雷达**：默认关闭，通过 `config.yaml` 中的 `radar_enabled` 显式启用
-- ✅ **完整记录**：自动记录所有下载信息，便于管理
-- ✅ **命名模板**：支持通过 `download_filename_template` 自定义批量下载文件名
+   到 [Releases](https://github.com/zhlc0756/wx_channel/releases) 下载最新的
+   `wx_channel_vX.Y.Z.zip`，解压到有写权限的目录（不要放在 `C:\Program Files` 下，
+   程序会在同级目录生成 `config.yaml`、`logs\`、`downloads\`）。
 
----
+2. **完全退出微信**
 
-## 🎬 效果演示
+   包括托盘图标。微信在运行时会占用配置文件，切换视频号渲染模式需要先退出。
 
-![主界面](assets/jietu.png)
-修复wx视频号新版本界面，加了我的搜藏点赞的下载。
+3. **以管理员身份运行 `wx_channel.exe`**
 
-### Web 控制台界面
+   首次启动会自动：
+   - 安装 SunnyNet 根证书（失败时按提示手动安装 `downloads/SunnyRoot.cer`）；
+   - 把微信 `engineConfig.json` 的 `handleFinder` 切换为 `false`，并备份原文件；
+   - 在 `2025` 端口启动代理，在 `2026` 启动 WebSocket。
 
-访问 `http://localhost:2025/console` 使用 Web 控制台：
+4. **重新打开微信，进入「发现 → 视频号」**
 
-- **浏览记录**：查看和管理所有浏览过的视频
-- **下载记录**：查看历史下载记录和统计
-- **下载队列**：实时管理下载任务
-- **批量下载**：批量提交下载任务
-- **数据导出**：导出 JSON/CSV 格式数据
+   此时视频号是**网页版**，页面顶部会出现下载按钮，点开即可下载。
 
-| web控制台亮色 | web控制台暗色 |
-| --- | --- | 
-|  ![亮色](assets/liang.png)  | ![暗色](assets/an.png)  |
+> 如果启动日志出现 `证书安装失败`，但紧接着有一行 `✓ 证书与网络链路正常`，
+> 说明根证书此前已经装过，这条报错可以忽略。
 
-> 💡 **提示**：更多功能说明请查看 [文档目录](docs/README.md) 和 [Web 控制台指南](docs/WEB_CONSOLE.md)
+## 微信 4.2+ 兼容说明
 
-### Insight 联动
+微信 4.2 起，视频号默认由本地 LiteApp（Radium/WMPF）渲染：页面 HTML/JS 从本地签名包加载，
+**不经过网络**，因此代理侧没有可以改写的响应，注入脚本无从下手。表现就是「页面正常，
+但没有下载按钮，代理日志里也看不到任何页面请求」。
 
-`wx_channel` 通过 Insight 内置的边缘网关进行远程设备管理、数据采集和任务协同：
+本项目的做法是关掉这个开关，让视频号回到旧版网页渲染路径：
 
-- Cloud 版通过 `cloud_hub_url` 连接 Insight 的 `/ws/client`
-- 本地默认地址为 `ws://127.0.0.1:18081/ws/client`，`config.yaml` 中的显式配置优先
-- Insight API 与运营台分别使用 `18081` 和 `5176` 端口
-- 独立 `wx_channel_hub` 已停止使用，不再作为运行依赖
+微信在 `engineConfig.json` 里用 `featureSwitch.handleFinder` 控制视频号由谁渲染：
 
-
----
-
-## 🚀 快速开始
-
-### 三步开始使用
-
-```bash
-# 1️⃣ 下载程序
-# 访问 https://github.com/nobiyou/wx_channel/releases 下载最新版本
-
-# 2️⃣ 启动程序
-wx_channel.exe
-
-# 3️⃣ 打开视频号页面，点击下载按钮
-# 就这么简单！
+```json
+{
+  "featureSwitch": {
+    "handleFinder": false,
+    "handleFinderLive": false
+  }
+}
 ```
 
-### 详细步骤
+`finder_mode` 默认值为 `web`，即启动时把 `handleFinder` 改成 `false`：
 
-1. **下载并启动**
-   - 从 [Releases](https://github.com/nobiyou/wx_channel/releases) 下载最新版本
-   - 解压后双击 `wx_channel.exe` 启动
+| 取值 | 行为 |
+| --- | --- |
+| `web`（默认） | 写入 `handleFinder=false`，让视频号走网页版；首次修改前备份为 `engineConfig.json.wx-channel.bak` |
+| `off` / 空 | 不碰微信配置，保持 LiteApp 渲染（此时页面上不会有下载按钮） |
+| `status` | 只检查当前状态并退出，不修改任何文件 |
+| `restore` | 把备份里的原始开关写回去，恢复微信原生 LiteApp（需先退出微信） |
 
-2. **安装证书**（首次使用）
-   - 程序会自动尝试安装证书
-   - 如果失败，手动安装 `downloads/SunnyRoot.cer`
+```bash
+wx_channel --finder-mode status      # 检查是否已切换
+wx_channel --finder-mode restore     # 恢复微信原生渲染
+```
 
-3. **开始下载**
-   - 打开微信视频号页面
-   - 页面会自动注入下载按钮
-   - 点击按钮即可下载
+几点注意：
 
-📖 **详细教程**：[使用文档](docs/README.md) | [开发文档](dev-docs/README.md) | [更新日志](CHANGELOG.md)
+- **切换后必须重启微信**才生效。
+- 微信资源更新有可能覆盖这个开关，程序会定时复查并在微信退出后自动重新写入。
+- 该功能只在微信桌面版 4.x 上验证过，其它版本需要自行确认。
+- 修改时的写入是原子的（临时文件 + rename），且只改这一个布尔值，不重排 JSON、
+  不影响其它配置项。
 
----
-
-## 🎯 核心功能
-
-### 🎥 视频下载
-
-| 功能 | 说明 |
-|------|------|
-| **单个下载** | 点击按钮即可下载当前视频 |
-| **批量下载** | 一次下载多个视频，支持选择下载 |
-| **加密视频** | 自动解密加密视频，下载即可播放 |
-| **断点续传** | 大文件支持断点续传，不怕中断 |
-| **智能去重** | 自动识别已下载视频，避免重复 |
-
-### 📊 数据管理
+## 核心功能
 
 | 功能 | 说明 |
-|------|------|
-| **自动分类** | 按作者自动创建文件夹，整理有序 |
-| **下载记录** | CSV 格式记录所有下载信息 |
-| **数据导出** | 支持JSON格式数据导出 |
-| **评论列表** | 可通过本地 API 获取视频评论列表与回复分页 |
+| --- | --- |
+| 单视频下载 | 页面顶部按钮，一键下载当前视频 |
+| 批量下载 | 个人主页、喜欢、收藏页支持批量勾选，视频 / 直播回放 / 图文分类筛选 |
+| 加密视频解密 | 自动识别并原地解密，下载即可播放 |
+| 图文打包 | 图文内容（`mediaType === 2`）可打包为 ZIP，含原图、背景音频与 `info.json` |
+| 智能去重 | 按视频 ID 识别已下载内容，避免重复下载 |
+| 断点续传 | 大文件支持断点续传，多连接并发下载 |
+| 自动分类 | 按作者建立目录，文件名支持模板自定义 |
+| 下载记录 | 写入 SQLite 记录库，可导出 JSON / CSV |
+| Web 控制台 | 浏览记录、下载记录、下载队列、批量提交、数据导出 |
+| 评论抓取 | 通过本地 API 获取视频评论列表与回复分页 |
 
-### 🎨 用户体验
+## 界面预览
 
-| 功能 | 说明 |
-|------|------|
-| **Web 控制台** | 现代化界面，支持深色模式，响应式设计 |
-| **浏览记录** | 查看所有浏览历史，支持搜索和筛选 |
-| **下载队列** | 实时管理下载任务，支持批量操作 |
-| **数据导出** | 支持 JSON/CSV 格式导出数据 |
-| **实时日志** | 详细的操作日志，问题一目了然 |
-| **进度显示** | 实时显示下载进度和状态 |
+![主界面](assets/jietu.png)
 
----
+Web 控制台（`http://localhost:2025/console`）：
 
-## 💡 使用场景
+| 亮色主题 | 暗色主题 |
+| --- | --- |
+| ![亮色](assets/liang.png) | ![暗色](assets/an.png) |
 
-### 📚 内容创作者
-
-- 备份自己的视频号内容
-- 下载素材用于二次创作
-- 整理视频资料库
-
-### 🎓 学习研究
-
-- 下载教程视频离线学习
-- 收集行业案例分析
-- 保存学习资料
-
-### 💼 企业团队
-
-- 备份企业视频号内容
-- 下载竞品分析素材
-- 整理营销案例库
-
-### 👤 个人用户
-
-- 保存喜欢的视频内容
-- 离线观看视频
-- 整理收藏的视频
-
----
-
-## 🆚 对比其他方案
-
-| 特性 | 本工具 | 在线下载网站 | 其他软件 | 录屏软件 |
-|------|--------|------------|----------|---------|
-| **批量下载** | ✅ | ❌ | ⚠️ 有限 | ❌ |
-| **加密视频** | ✅ 自动解密 | ❌ | ❌ | ⚠️ 画质损失 |
-| **下载速度** | ✅ 快速 | ⚠️ 较慢 | ✅ 快速 | ❌ 很慢 |
-| **隐私安全** | ✅ 本地运行 | ❌ 上传到服务器 | ⚠️ 依赖插件 | ✅ 本地 |
-| **自动去重** | ✅ | ❌ | ❌ | ❌ |
-| **下载记录** | ✅ CSV 记录 | ❌ | ❌ | ❌ |
-| **使用成本** | ✅ 免费开源 | ⚠️ 可能收费 | ⚠️ 可能收费 | ⚠️ 软件费用 |
-
----
-
-## 📦 安装方式
+## 安装方式
 
 ### 方式一：下载预编译版本（推荐）
 
-1. 访问 [GitHub Releases](https://github.com/nobiyou/wx_channel/releases)
-2. 下载最新版本的 `wx_channel.exe`
-3. 解压后直接运行
+1. 到 [Releases](https://github.com/zhlc0756/wx_channel/releases) 下载 `wx_channel_vX.Y.Z.zip`
+2. 解压后以管理员身份运行 `wx_channel.exe`
+3. 用 `SHA256SUMS.txt` 核对文件完整性：
+
+```powershell
+Get-FileHash .\wx_channel.exe -Algorithm SHA256
+```
 
 ### 方式二：从源码编译
 
+需要 Go 1.24+ 与 MinGW-w64 GCC（cgo 依赖）。**必须带静态链接参数**，
+否则产物会依赖 `libgcc_s_seh-1.dll` 等运行库，在没装 MinGW 的机器上无法启动：
+
 ```bash
-# 克隆仓库
-git clone https://github.com/nobiyou/wx_channel.git
+git clone https://github.com/zhlc0756/wx_channel.git
 cd wx_channel
 
-# 基本编译
-go build -tags=zombiezen_sqlite -o wx_channel.exe
-
-# 优化体积编译（推荐）
-go build -tags=zombiezen_sqlite -ldflags="-s -w" -o wx_channel_mini.exe
+CGO_ENABLED=1 CC=gcc \
+  go build -trimpath -tags=zombiezen_sqlite \
+  -ldflags "-s -w -linkmode external -extldflags -static" \
+  -o wx_channel.exe .
 ```
 
-`zombiezen_sqlite` 使用下载引擎支持的纯 Go SQLite 实现，避免与应用数据库重复链接 C SQLite。使用 GCC 15 或更新版本时，将 `CGO_CFLAGS` 设为 `-O2 -g -std=gnu11`，与 CI 的 C 标准一致。
-
----
-
-## ⚙️ 配置选项
-
-### 基础配置
+编译后确认一下依赖是否干净：
 
 ```bash
-# 修改代理端口
-wx_channel.exe -p 8080
-
-# 查看版本
-wx_channel.exe -v
-
-# 卸载证书
-wx_channel.exe --uninstall
+objdump -p wx_channel.exe | grep "DLL Name"
+# 期望只有 KERNEL32.dll / WS2_32.dll / msvcrt.dll
 ```
 
-### 环境变量
+也可以直接用仓库内的脚本：`scripts/build-dual.ps1`（已包含上述静态链接参数）。
+
+## 命令行与配置
 
 ```bash
-# 下载目录
-WX_CHANNEL_DOWNLOADS_DIR=downloads
-
-# 日志配置
-WX_CHANNEL_LOG_FILE=logs/wx_channel.log
-WX_CHANNEL_LOG_MAX_MB=5
-
-# 并发配置
-WX_CHANNEL_DOWNLOAD_CONCURRENCY=5
-WX_CHANNEL_DOWNLOAD_TIMEOUT=30
+wx_channel                       # 启动服务（默认端口 2025）
+wx_channel -p 8080               # 指定代理端口
+wx_channel --config my.yaml      # 指定配置文件
+wx_channel --finder-mode status  # 检查视频号兼容开关
+wx_channel --finder-mode restore # 恢复微信原生渲染
+wx_channel version               # 打印版本
+wx_channel update                # 检查更新
+wx_channel uninstall             # 卸载根证书
 ```
 
-📖 **完整配置**：[配置文档](docs/CONFIGURATION.md)
+`config.yaml` 常用项：
 
----
+| 配置项 | 默认值 | 说明 |
+| --- | --- | --- |
+| `port` | `2025` | 代理端口，Web 控制台为 `/<console>` |
+| `download_dir` | `downloads` | 下载目录 |
+| `finder_mode` | `web` | 视频号渲染模式，见上文 |
+| `download_concurrency` | `5` | 批量下载的同时任务数 |
+| `download_connections` | `8` | 单文件下载连接数 |
+| `download_filename_template` | 空 | 自定义文件名模板 |
+| `log_file` | `logs/wx_channel.log` | 日志路径，默认 5 MB 轮转 |
+| `cloud_enabled` | 构建决定 | Insight 云端连接，普通发行版构建时关闭 |
+| `radar_enabled` | `false` | 竞品监控雷达，默认关闭 |
 
-## 📚 文档
+完整配置见 [docs/CONFIGURATION.md](docs/CONFIGURATION.md)。
 
-### 📖 用户文档
-所有使用相关的文档都在 `docs/` 目录：
+## 文档
 
-- **快速开始**: [安装指南](docs/INSTALLATION.md) | [配置说明](docs/CONFIGURATION.md)
-- **功能使用**: [批量下载](docs/BATCH_DOWNLOAD_GUIDE.md) | [监控功能](docs/MONITORING_QUICKSTART.md)
-- **测试指南**: [前端测试](docs/FRONTEND_TEST_GUIDE.md)
-- **故障排除**: [常见问题](docs/TROUBLESHOOTING.md)
+- [安装指南](docs/INSTALLATION.md)
+- [项目介绍](docs/INTRODUCTION.md)
+- [配置说明](docs/CONFIGURATION.md)
+- [批量下载指南](docs/BATCH_DOWNLOAD_GUIDE.md)
+- [Web 控制台](docs/WEB_CONSOLE.md)
+- [HTTP API](docs/API_README.md) / [API 快速开始](docs/API_QUICK_START.md)
+- [MCP 视频数据访问要求](docs/MCP_VIDEO_DATA_ACCESS_REQUIREMENTS.md)
+- [构建指南](docs/BUILD.md)
+- [故障排除](docs/TROUBLESHOOTING.md)
+- [全部文档索引](docs/INDEX.md)
 
-📖 **查看所有用户文档**: [docs/INDEX.md](docs/INDEX.md)
+## 更新记录
 
-### 🔧 开发文档
-所有开发相关的文档都在 `dev-docs/` 目录：
+### v5.7.24
 
-- **修复历史**: [FIX_HISTORY.md](dev-docs/FIX_HISTORY.md) - 所有修复记录 ⭐
-- **完整文档**: [DOCUMENTATION.md](dev-docs/DOCUMENTATION.md) - 项目完整文档
-- **API 文档**: [api_documentation.md](dev-docs/api_documentation.md) - API 接口文档
-- **优化记录**: WebSocket、超时、性能等优化文档
+- **修复启动报错**：此前发布的 exe 以动态方式链接 MinGW 运行时，但压缩包未附带
+  `libgcc_s_seh-1.dll`、`libstdc++-6.dll`、`libwinpthread-1.dll`，启动时直接弹框
+  「无法继续执行代码」。本版改为静态链接，只依赖 Windows 系统库。
+- **修发布流水线**：`release.yml` 的构建步骤补上 `-extldflags '-static'`，并新增
+  构建期校验——产物若仍依赖上述 DLL 会直接构建失败，避免同类问题再次发布。
+- 程序内版本号、启动横幅、Windows 文件属性与 CHANGELOG 同步为 5.7.24。
 
-📖 **查看所有开发文档**: [dev-docs/INDEX.md](dev-docs/INDEX.md)
+### v5.7.23
 
-### 快速入门
-- [安装指南](docs/INSTALLATION.md) - 详细的安装步骤
-- [项目介绍](docs/INTRODUCTION.md) - 功能特性和工作原理
-- [故障排除](docs/TROUBLESHOOTING.md) - 快速解决问题
+- 默认启用 `finder_mode: web`（微信 4.2+ 视频号网页兼容），启动时不再加载 LiteApp 原生 DLL。
+- 视频号图文内容支持打包下载（图片 + 背景音频 + `info.json`）。
+- 批量下载弹窗拆分为「视频 / 直播回放 / 图文」三个分类标签页。
 
-### 进阶功能
-- [批量下载](docs/BATCH_DOWNLOAD_GUIDE.md) - 批量下载完整指南
-- [Web 控制台](docs/WEB_CONSOLE.md) - Web 界面使用指南（推荐）
-- [API 文档](docs/API_README.md) - HTTP API 接口
-- [API 快速开始](docs/API_QUICK_START.md) - API 快速上手
+完整历史见 [CHANGELOG.md](CHANGELOG.md)。
 
-### 开发文档
-- [构建指南](docs/BUILD.md) - 从源码构建
-- [配置说明](docs/CONFIGURATION.md) - 所有配置选项
-- [更新日志](CHANGELOG.md) - 版本更新记录
-- [技术文档](dev-docs/README.md) - 更多开发文档
+## 常见问题
 
----
+**启动报「由于找不到 libgcc_s_seh-1.dll，无法继续执行代码」**
 
-## 🎉 最新版本 v5.7.20
+v5.7.24 之前的版本存在此问题，升级到最新版即可。如果暂时不能升级，把
+`libgcc_s_seh-1.dll`、`libstdc++-6.dll`、`libwinpthread-1.dll` 三个文件放到 exe 同级目录
+（注意第三个是前两个的依赖，只补前两个仍然无法启动）。
 
-### 🚀 核心升级（v5.7.20）
+**日志里提示「证书安装失败」**
 
-本次版本修复个人主页批量下载，并恢复终端操作和结果日志：
+如果下一行是 `✓ 证书与网络链路正常`，说明根证书此前已安装，可以忽略。
+否则手动双击 `downloads/SunnyRoot.cer`，选择「本地计算机 → 受信任的根证书颁发机构」。
 
-- **个人主页**：修复已有视频却提示「暂无视频数据」的问题，保留视频与直播回放分栏。
-- **操作日志**：恢复下载开始、已启动、跳过、取消、下载模式与文件名提示。
-- **结果日志**：恢复单视频完成、失败和批量逐条结果及最终汇总，失败使用错误级别。
-- **其他提示**：恢复封面保存、评论导出、喜欢/收藏加载和页面模块切换日志。
-- **诊断日志**：高频进度和完整视频链接继续记录在文件中，便于排障。
+**从「发现 → 视频号」进去，还是小程序样式、没有下载按钮**
 
-升级后退出旧程序，启动新版本并重新打开视频号页面。完整说明见 [更新日志](CHANGELOG.md)。
+说明 `handleFinder` 没被切换或没生效。执行 `wx_channel --finder-mode status` 检查；
+确认 `finder_mode: web`，并**完全退出微信后重新打开**。
 
-### ✨ 主要特性
+**下载的视频打不开 / 时长不对**
 
-- **稳定下载**: 集成 Gopeed 引擎，支持高并发、断点续传与元数据自动修正。
-- **智能管理**: 完备的后台管理系统，支持设备远程控制、任务实时监控与用户权限管理。
-- **多端适配**: 响应式设计，完美支持 PC、平板与手机端访问。
+多半是 CDN 链接过期导致下载被截断。回到视频号页面重新打开该视频后再下载一次。
 
+**端口 2025 被占用**
 
-## ⚠️ 免责声明
+改端口启动：`wx_channel -p 8080`，同时把 `config.yaml` 里的 `port` 改掉。
 
-本工具仅供学习和研究使用。请遵守相关法律法规，尊重内容创作者的版权。使用本工具下载的内容请勿用于商业用途或非法传播。
+## 免责声明
 
----
+本工具仅供学习和研究使用。请遵守相关法律法规，尊重内容创作者的版权。
+使用本工具下载的内容请勿用于商业用途或非法传播。
 
-## 📄 许可证
+## 许可证
 
-本项目采用 [MIT License](LICENSE) 许可证。
+本项目采用 [MIT License](LICENSE)。
 
----
+## 来源与致谢
 
+**本项目基于原作者 [nobiyou](https://github.com/nobiyou) 的
+[wx_channel](https://github.com/nobiyou/wx_channel) 修改而来，不是从零开始的独立实现。**
+
+代理拦截、视频地址解析、加密解密、批量下载、Web 控制台等核心能力均由上游项目完成，
+本仓库是在其基础上做兼容适配与发布维护。
+
+按 MIT 许可要求，原始版权声明予以保留：
+
+```
+MIT License
+
+Copyright (c) 2025 nobiyou
+```
+
+本仓库相对上游的主要改动：
+
+| 改动 | 说明 |
+| --- | --- |
+| 新增微信 4.2+ 兼容 | `internal/wxcompat`：读写微信 `engineConfig.json` 的 `featureSwitch.handleFinder`，让视频号回到网页渲染路径；提供 `--finder-mode web/off/status/restore`，含原值备份与定时复查 |
+| 修复发布包启动失败 | 发布流水线补上静态链接参数，产物不再依赖 MinGW 运行时；新增构建期校验防止回退 |
+| 版本与文档维护 | README 重整、CHANGELOG 补充、版本号与 Windows 文件属性同步 |
+
+如果你只需要最上游的原始实现，请访问 [nobiyou/wx_channel](https://github.com/nobiyou/wx_channel)；
+本仓库引入的问题与改动请在本仓库提 Issue。
