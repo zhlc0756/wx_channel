@@ -80,7 +80,21 @@ jobs:
         shell: msys2 {0}
         run: |
           mkdir -p dist
-          go build -mod=readonly -tags=zombiezen_sqlite -ldflags="-s -w" -o "dist/wx_channel_${{ steps.meta.outputs.tag }}.exe" .
+          go build -mod=readonly -tags=zombiezen_sqlite \
+            -ldflags="-s -w -linkmode external -extldflags -static" \
+            -o "dist/wx_channel_${{ steps.meta.outputs.tag }}.exe" .
+
+      - name: Assert static linkage
+        shell: msys2 {0}
+        run: |
+          exe="dist/wx_channel_${{ steps.meta.outputs.tag }}.exe"
+          if objdump -p "$exe" | grep -qi "libgcc_s_seh-1.dll\|libstdc++-6.dll\|libwinpthread-1.dll"; then
+            echo "::error::$exe 仍依赖 MinGW 运行时，发布包会在缺少运行库的机器上启动失败"
+            objdump -p "$exe" | grep "DLL Name"
+            exit 1
+          fi
+          echo "静态链接校验通过："
+          objdump -p "$exe" | grep "DLL Name"
 
       - name: Package ZIP and checksums
         shell: pwsh
