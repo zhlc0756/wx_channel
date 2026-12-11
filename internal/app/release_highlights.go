@@ -1,6 +1,6 @@
 package app
 
-const releaseHighlightsVersion = "5.7.27"
+const releaseHighlightsVersion = "5.7.28"
 
 var releaseHighlights = [...]string{
 	"微信 4.2+ 兼容 - 自动切换视频号网页兼容模式并备份原配置",
