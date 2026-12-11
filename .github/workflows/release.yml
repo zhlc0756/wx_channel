@@ -129,21 +129,23 @@ jobs:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
         run: |
           $tag = "${{ steps.meta.outputs.tag }}"
-          $notes = @'
-          ## wx_channel __TAG__
+          $version = $tag -replace '^v', ''
 
-          ### 主要更新
-          - **微信 4.2+ 视频号兼容模式**：启动时自动将 `engineConfig.json` 的 `featureSwitch.handleFinder` 切换为 `false`（首次修改前自动备份为 `.wx-channel.bak`），并定时检测防止微信资源更新重置；新增 `--finder-mode status` / `--finder-mode restore` 管理命令。
-          - **单视频下载进度浮窗**：页面右下角实时展示下载进度、已下载/总大小、实时速度和解密阶段提示，支持中途取消。
-          - **保存路径与一键打开**：下载完成或跳过已存在视频后直接展示完整本地路径，支持「打开文件夹」与「复制路径」，并带 WebSocket 瞬断自动轮询兜底。
-          - **标准版开箱即用**：默认关闭未使用的本地云端连接重试，减少无关日志刷屏。
+          # 发布说明优先取 CHANGELOG.md 中该版本的段落，避免逐步漂移的硬编码文案
+          $notes = ""
+          if (Test-Path "CHANGELOG.md") {
+            $text = [System.IO.File]::ReadAllText("CHANGELOG.md")
+            $pattern = "(?ms)^## \[$([regex]::Escape($version))\].*?(?=^## \[|\z)"
+            $match = [regex]::Match($text, $pattern)
+            if ($match.Success) { $notes = $match.Value.Trim() }
+          }
+          if (-not $notes) {
+            $notes = @"
+          ## wx_channel $tag
 
-          ### 使用步骤
-          1. **先完全退出微信**（含托盘图标）
-          2. 解压 `wx_channel___TAG__.zip`，以**管理员身份**运行 `wx_channel.exe`
-          3. 重新打开并登录微信，进入视频号即可看到下载按钮与进度浮窗
-          '@
-          $notes = $notes.Replace('__TAG__', $tag)
+          本次发布未在 CHANGELOG.md 中找到对应版本说明，请查看完整提交记录。
+          "@
+          }
           $notesFile = "dist/RELEASE_NOTES.md"
           [System.IO.File]::WriteAllText($notesFile, $notes, [System.Text.UTF8Encoding]::new($false))
 
