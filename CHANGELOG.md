@@ -1,5 +1,19 @@
 # wx_channel 更新日志
 
+## [5.7.24] - 2026-12-11
+
+### 启动失败修复
+
+- 修复 v5.7.23 发布包启动时报「由于找不到 libgcc_s_seh-1.dll，无法继续执行代码」的问题。该版本的 exe 实际以动态方式链接 MinGW 运行时，但压缩包内没有附带 `libgcc_s_seh-1.dll`、`libstdc++-6.dll`、`libwinpthread-1.dll`。
+- 本次按 `scripts/build-dual.ps1` 中既有的 `-extldflags '-static'` 重新编译，exe 只依赖 `KERNEL32.dll`、`WS2_32.dll`、`msvcrt.dll`，不再需要任何第三方运行库。
+- 独立 exe 与压缩包内 exe 为同一次构建，均为单文件；压缩包不再需要附带 DLL，体积由 18.6 MB 降至 18.1 MB。
+- 程序内版本号、启动横幅更新要点与 Windows 文件属性同步为 5.7.24。
+
+### 升级说明
+
+- 直接替换旧 exe 即可，无需额外放置 DLL；若曾为旧版本手动补过运行时库，可以一并删除。
+- 网页兼容模式（`finder_mode: web`）与原有下载功能不受影响。
+
 ## [5.7.20] - 2026-11-17
 
 ### 个人主页批量下载
