@@ -47,8 +47,12 @@ download_retry_count: 3
 download_resume_enabled: true
 
 # 下载文件名模板（留空则使用默认标题命名）
-# 可用变量: {date} {datetime} {author} {title} {duration} {video_id} {size}
+# 可用变量: {date} {datetime} {author} {title} {duration} {video_id} {size} {index}
 download_filename_template: ""
+
+# 批量下载自动编号：开启后文件名前缀为 001_ 这样的序号，
+# 同一批任务里最旧的一条是 1，序号越大代表视频越新。
+download_batch_number: true
 
 # 下载超时时间（分钟）
 download_timeout: 30

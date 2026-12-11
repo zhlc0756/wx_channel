@@ -507,6 +507,24 @@ func (h *BatchHandler) startBatchDownload(forceRedownload bool) {
 	utils.Info("✅ [批量下载] 全部完成！成功: %d, 失败: %d", done, failed)
 }
 
+// batchSequence 计算批量下载的文件序号。
+// h.tasks 按页面顺序排列（最新在前），序号从最后一个任务倒着编：
+// 最旧的一条为 1，最新的一条为总数，所以序号越大代表视频越新。
+// 未启用编号或序号无法确定时返回 0。
+func (h *BatchHandler) batchSequence(taskIdx int) (int, int) {
+	cfg := h.getConfig()
+	if cfg == nil || !cfg.DownloadBatchNumber {
+		return 0, 0
+	}
+	h.mu.RLock()
+	total := len(h.tasks)
+	h.mu.RUnlock()
+	if total <= 0 || taskIdx < 0 || taskIdx >= total {
+		return 0, 0
+	}
+	return total - taskIdx, total
+}
+
 // downloadVideo 下载单个视频（带重试和断点续传）
 func (h *BatchHandler) downloadVideo(ctx context.Context, task *BatchTask, downloadsDir string, forceRedownload bool, taskIdx int) error {
 	// 创建作者目录
@@ -542,6 +560,9 @@ func (h *BatchHandler) downloadVideo(ctx context.Context, task *BatchTask, downl
 	}
 
 	// 生成文件名：默认仅使用标题；如配置模板，则优先按模板渲染。
+	// 批量下载自动编号：列表按“从新到旧”排列，最后一个（最旧）为 1，因此
+	// seq = 总数 - 位置，序号越大代表视频越新。
+	seq, total := h.batchSequence(taskIdx)
 	cleanFilename := utils.BuildVideoFilename(utils.VideoFilenameMeta{
 		Title:      task.Title,
 		VideoID:    task.ID,
@@ -550,7 +571,11 @@ func (h *BatchHandler) downloadVideo(ctx context.Context, task *BatchTask, downl
 		CreateTime: parseBatchCreateTime(task.CreateTime),
 		SizeBytes:  task.Size,
 		SizeText:   task.SizeMB,
+		Sequence:   seq,
 	}, includeVideoID, filenameTemplate)
+	if seq > 0 && !strings.Contains(filenameTemplate, "{index}") {
+		cleanFilename = utils.PrefixSequence(cleanFilename, seq, total)
+	}
 	cleanFilename = utils.EnsureExtension(cleanFilename, ".mp4")
 	requiredSuffix := ""
 	if includeVideoID && strings.TrimSpace(filenameTemplate) == "" {

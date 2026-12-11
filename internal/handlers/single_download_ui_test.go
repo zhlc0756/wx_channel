@@ -133,6 +133,31 @@ func TestHandleOpenFolderValidatesDownloadsBase(t *testing.T) {
 		t.Fatalf("opened %q, want %q", openedPath, videoFile)
 	}
 
+	// 相对路径（前端只拿到 relativePath 时）应能按下载根目录展开
+	openedPath = ""
+	relPayload, _ := json.Marshal(map[string]string{"path": filepath.Join("作者A", "demo.mp4")})
+	relReq := httptest.NewRequest(http.MethodPost, "/__wx_channels_api/open_folder", strings.NewReader(string(relPayload)))
+	relReq.Header.Set("X-Local-Auth", "open-secret")
+	relConn := &SunnyNet.HttpConn{Type: sunnyPublic.HttpSendRequest, Request: relReq}
+	if !h.HandleOpenFolder(relConn) || relConn.Response.StatusCode != http.StatusOK {
+		body, _ := io.ReadAll(relConn.Response.Body)
+		t.Fatalf("relative path should open, got %d: %s", relConn.Response.StatusCode, body)
+	}
+	if filepath.Clean(openedPath) != filepath.Clean(videoFile) {
+		t.Fatalf("opened %q, want %q", openedPath, videoFile)
+	}
+
+	// 相对路径也不能越界
+	openedPath = ""
+	escapePayload, _ := json.Marshal(map[string]string{"path": filepath.Join("..", "..", "secret.txt")})
+	escapeReq := httptest.NewRequest(http.MethodPost, "/__wx_channels_api/open_folder", strings.NewReader(string(escapePayload)))
+	escapeReq.Header.Set("X-Local-Auth", "open-secret")
+	escapeConn := &SunnyNet.HttpConn{Type: sunnyPublic.HttpSendRequest, Request: escapeReq}
+	h.HandleOpenFolder(escapeConn)
+	if escapeConn.Response.StatusCode == http.StatusOK || openedPath != "" {
+		t.Fatalf("escaping relative path must be rejected, got %d", escapeConn.Response.StatusCode)
+	}
+
 	// Rejected outside path
 	openedPath = ""
 	badPayload, _ := json.Marshal(map[string]string{"path": outsideFile})

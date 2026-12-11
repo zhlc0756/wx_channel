@@ -881,8 +881,14 @@ var __wx_single_download_ui__ = (function () {
         btn.disabled = false;
         if (data && data.success) {
           btn.textContent = '已打开';
+          btn.title = '在资源管理器中打开：' + targetPath;
         } else {
+          var reason = (data && (data.error || data.message)) || '未知原因';
           btn.textContent = '打开失败';
+          btn.title = '打开失败：' + reason + '（路径：' + targetPath + '）';
+          if (typeof __wx_log === 'function') {
+            __wx_log({ level: 'warn', msg: '打开文件夹失败: ' + reason + ' | ' + targetPath });
+          }
         }
         setTimeout(function () {
           if (btn) btn.textContent = origText;

@@ -1227,7 +1227,7 @@ func (h *ConsoleAPIHandler) HandleOpenFolder(w http.ResponseWriter, r *http.Requ
 		h.sendError(w, r, http.StatusInternalServerError, "failed to resolve downloads directory")
 		return
 	}
-	absPath, err := validatePathInBase(downloadsDir, req.Path, true)
+	absPath, err := validatePathInBase(downloadsDir, resolveDownloadTarget(downloadsDir, req.Path), true)
 	if err != nil {
 		if pe, ok := err.(*pathValidationError); ok {
 			h.sendError(w, r, pe.status, pe.msg)
@@ -1266,7 +1266,7 @@ func (h *ConsoleAPIHandler) HandlePlayVideo(w http.ResponseWriter, r *http.Reque
 		h.sendError(w, r, http.StatusInternalServerError, "failed to resolve downloads directory")
 		return
 	}
-	absPath, err := validatePathInBase(downloadsDir, req.Path, false)
+	absPath, err := validatePathInBase(downloadsDir, resolveDownloadTarget(downloadsDir, req.Path), false)
 	if err != nil {
 		if pe, ok := err.(*pathValidationError); ok {
 			h.sendError(w, r, pe.status, pe.msg)
@@ -1314,14 +1314,23 @@ func (h *ConsoleAPIHandler) CORSMiddleware(next http.Handler) http.Handler {
 
 // openFileExplorer 在系统文件管理器中打开包含该文件的文件夹
 func openFileExplorer(filePath string) error {
+	dir := filePath
+	isDir := false
 	info, err := os.Stat(filePath)
 	if err != nil {
-		return err
-	}
-	isDir := info.IsDir()
-	dir := filePath
-	if !isDir {
-		dir = filepath.Dir(filePath)
+		// 文件可能已被移动或删除：退回到它所在的目录，避免直接报错。
+		parent := filepath.Dir(filePath)
+		parentInfo, parentErr := os.Stat(parent)
+		if parentErr != nil || !parentInfo.IsDir() {
+			return err
+		}
+		dir = parent
+		isDir = true
+	} else {
+		isDir = info.IsDir()
+		if !isDir {
+			dir = filepath.Dir(filePath)
+		}
 	}
 
 	var cmd *exec.Cmd
@@ -1330,10 +1339,11 @@ func openFileExplorer(filePath string) error {
 		if isDir {
 			cmd = exec.Command("explorer", filepath.FromSlash(dir))
 		} else {
-			// 在 Windows 上，使用 explorer 打开文件夹并选择文件
-			// 转换为 Windows 路径格式 (反斜杠)
+			// /select 必须与路径连成一个参数：explorer.exe 只把逗号后的内容
+			// 当作路径，拆成两个参数时一旦路径含空格就会解析失败。
+			// Go 会为含空格的参数自动加引号，等价于 /select,"C:\a b\c.mp4"。
 			winPath := filepath.FromSlash(filePath)
-			cmd = exec.Command("explorer", "/select,", winPath)
+			cmd = exec.Command("explorer", "/select,"+winPath)
 		}
 	case "darwin":
 		// 在 macOS 上，对目录直接 open，对文件使用 open -R 显示文件

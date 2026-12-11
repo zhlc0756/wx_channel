@@ -83,6 +83,9 @@ WX_CHANNEL_DOWNLOAD_RETRY_COUNT=3
 # 支持占位符: {date} {datetime} {author} {title} {duration} {video_id} {size}
 download_filename_template: ""
 
+# 批量下载自动编号（默认开启）：文件名前缀 001_，序号越大视频越新
+download_batch_number: true
+
 # 对标雷达默认关闭；修改后需重启程序
 radar_enabled: false
 ```
@@ -90,6 +93,8 @@ radar_enabled: false
 **说明**：
 * `download_filename_template` 主要影响批量下载、下载队列和队列转批量下载的最终文件名。
 * 模板字段缺失时会自动跳过，回退到默认命名策略。
+* 批量下载默认在文件名前加补零序号（`001_标题.mp4`）：同一批任务里最旧的一条是 `001`，序号越大代表视频越新；模板中出现 `{index}` 时改为在模板位置渲染，不再加前缀。
+* 关闭自动编号：`download_batch_number: false`，单视频下载始终不带序号。
 * `radar_enabled` 属于配置持有项，本地控制台只展示状态，不负责持久化该值。
 
 ### 命令行参数
@@ -250,6 +255,7 @@ downloads/
 | `{duration}` | 视频时长 | `1h54m28s` |
 | `{video_id}` | 视频 ID | `vid_123` |
 | `{size}` | 视频大小 | `28.77MB` / `3.00 MB` |
+| `{index}` | 批量下载序号（越大越新） | `007` |
 
 ### 高级配置
 

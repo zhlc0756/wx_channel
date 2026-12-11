@@ -335,3 +335,51 @@ func TestCleanFolderName_TrailingDots(t *testing.T) {
 		})
 	}
 }
+
+func TestFormatSequence(t *testing.T) {
+	cases := []struct {
+		seq  int
+		want string
+	}{
+		{0, ""},
+		{1, "001"},
+		{12, "012"},
+		{999, "999"},
+		{1000, "1000"},
+	}
+	for _, tc := range cases {
+		if got := FormatSequence(tc.seq); got != tc.want {
+			t.Fatalf("FormatSequence(%d) = %q, want %q", tc.seq, got, tc.want)
+		}
+	}
+}
+
+func TestPrefixSequenceUsesBatchWidth(t *testing.T) {
+	if got := PrefixSequence("标题.mp4", 7, 56); got != "007_标题.mp4" {
+		t.Fatalf("got %q", got)
+	}
+	if got := PrefixSequence("标题.mp4", 56, 56); got != "056_标题.mp4" {
+		t.Fatalf("got %q", got)
+	}
+	// 超过三位时按需加宽，且同批保持相同宽度
+	if got := PrefixSequence("标题.mp4", 5, 1200); got != "0005_标题.mp4" {
+		t.Fatalf("got %q", got)
+	}
+	// seq=0 表示不编号
+	if got := PrefixSequence("标题.mp4", 0, 10); got != "标题.mp4" {
+		t.Fatalf("got %q", got)
+	}
+}
+
+func TestRenderFilenameTemplateSupportsIndexToken(t *testing.T) {
+	meta := VideoFilenameMeta{Title: "示例", Author: "作者", Sequence: 12}
+	got := RenderFilenameTemplate(meta, "{index}_{title}")
+	if got != "012_示例" {
+		t.Fatalf("got %q", got)
+	}
+	// 未编号时占位符被清掉，不留下多余分隔符
+	meta.Sequence = 0
+	if got := RenderFilenameTemplate(meta, "{index}_{title}"); got != "示例" {
+		t.Fatalf("got %q", got)
+	}
+}

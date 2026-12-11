@@ -10,6 +10,8 @@ import (
 	"sync"
 	"time"
 
+	"wx_channel/internal/utils"
+
 	"github.com/qtgolang/SunnyNet/SunnyNet"
 )
 
@@ -238,6 +240,9 @@ func (h *UploadHandler) HandleOpenFolder(Conn *SunnyNet.HttpConn) bool {
 		return true
 	}
 
+	// 前端可能只拿到相对路径，按下载根目录展开后再校验
+	target = resolveDownloadTarget(downloadsDir, target)
+
 	absPath, err := validatePathInBase(downloadsDir, target, true)
 	if err != nil {
 		status := http.StatusBadRequest
@@ -246,20 +251,24 @@ func (h *UploadHandler) HandleOpenFolder(Conn *SunnyNet.HttpConn) bool {
 			status = pe.status
 			msg = pe.msg
 		}
+		utils.Warn("📂 [打开文件夹] 失败: 请求=%q 下载目录=%q 原因=%s", target, downloadsDir, msg)
 		h.sendJSONResponse(Conn, status, map[string]interface{}{
 			"success": false,
 			"error":   msg,
+			"path":    target,
 		})
 		return true
 	}
 
 	if err := openFileExplorerFunc(absPath); err != nil {
+		utils.Error("📂 [打开文件夹] 调用资源管理器失败: %s => %v", absPath, err)
 		h.sendJSONResponse(Conn, http.StatusInternalServerError, map[string]interface{}{
 			"success": false,
 			"error":   fmt.Sprintf("failed to open folder: %v", err),
 		})
 		return true
 	}
+	utils.Info("📂 [打开文件夹] 已打开: %s", absPath)
 
 	h.sendJSONResponse(Conn, http.StatusOK, map[string]interface{}{
 		"success": true,

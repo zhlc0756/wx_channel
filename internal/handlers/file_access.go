@@ -61,6 +61,17 @@ func resolvePathsInBase(baseDir, targetPath string) (string, string, error) {
 	return realBase, realPath, nil
 }
 
+// resolveDownloadTarget 把下载记录中的路径规范成绝对路径。
+// 前端有时只能拿到相对路径（例如 作者\标题.mp4），这里按下载根目录展开，
+// 之后仍由 validatePathInBase 做越界校验。
+func resolveDownloadTarget(baseDir, targetPath string) string {
+	targetPath = strings.TrimSpace(targetPath)
+	if targetPath == "" || filepath.IsAbs(targetPath) {
+		return targetPath
+	}
+	return filepath.Join(baseDir, filepath.FromSlash(targetPath))
+}
+
 func validatePathInBase(baseDir, targetPath string, allowDir bool) (string, error) {
 	_, realPath, err := resolvePathsInBase(baseDir, targetPath)
 	if err != nil {

@@ -32,6 +32,8 @@ type VideoFilenameMeta struct {
 	CreateTime time.Time
 	SizeBytes  int64
 	SizeText   string
+	// Sequence 是批量下载按发布时间分配的序号：数字越大越新，0 表示不加序号。
+	Sequence int
 }
 
 var (
@@ -293,6 +295,7 @@ func RenderFilenameTemplate(meta VideoFilenameMeta, template string) string {
 		"{duration}": formatTemplateDuration(meta.Duration),
 		"{video_id}": strings.TrimSpace(meta.VideoID),
 		"{size}":     formatTemplateSize(meta.SizeBytes, meta.SizeText),
+		"{index}":    FormatSequence(meta.Sequence),
 	}
 
 	rendered := template
@@ -308,6 +311,37 @@ func RenderFilenameTemplate(meta VideoFilenameMeta, template string) string {
 	}
 
 	return CleanFilenameForDownload(rendered)
+}
+
+// sequenceWidth 返回序号补零位数，最少 3 位（001），更大时自动加宽。
+func sequenceWidth(n int) int {
+	width := 3
+	for n >= 1000 {
+		width++
+		n /= 10
+	}
+	return width
+}
+
+// FormatSequence 把序号格式化为固定宽度字符串，0 表示不加序号。
+func FormatSequence(seq int) string {
+	if seq <= 0 {
+		return ""
+	}
+	return fmt.Sprintf("%0*d", sequenceWidth(seq), seq)
+}
+
+// PrefixSequence 在文件名前加补零序号，例如 007_标题.mp4。
+// total 用于统一同一批文件的补零位数。
+func PrefixSequence(filename string, seq, total int) string {
+	if seq <= 0 {
+		return filename
+	}
+	width := sequenceWidth(total)
+	if w := sequenceWidth(seq); w > width {
+		width = w
+	}
+	return fmt.Sprintf("%0*d_%s", width, seq, filename)
 }
 
 // BuildVideoFilename 根据模板或默认规则生成文件名主体。

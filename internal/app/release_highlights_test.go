@@ -22,10 +22,10 @@ func TestReleaseHighlightsMatchCurrentVersion(t *testing.T) {
 	joined := strings.Join(releaseHighlights[:], "\n")
 	for _, expected := range []string{
 		"微信 4.2+ 兼容",
+		"批量自动编号",
+		"打开文件夹修复",
 		"单视频进度浮窗",
-		"保存路径提示",
 		"断线兜底同步",
-		"兼容管理命令",
 	} {
 		if !strings.Contains(joined, expected) {
 			t.Fatalf("release highlights missing %q", expected)

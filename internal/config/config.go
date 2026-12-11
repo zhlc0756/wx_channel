@@ -53,6 +53,7 @@ type Config struct {
 	DownloadRetryCount       int           `mapstructure:"download_retry_count"`
 	DownloadResumeEnabled    bool          `mapstructure:"download_resume_enabled"`
 	DownloadFilenameTemplate string        `mapstructure:"download_filename_template"` // 下载文件名模板
+	DownloadBatchNumber      bool          `mapstructure:"download_batch_number"`       // 批量下载是否自动编号
 	DownloadTimeout          time.Duration `mapstructure:"download_timeout"`
 
 	// 日志配置
@@ -229,6 +230,7 @@ func setDefaults() {
 	viper.SetDefault("download_retry_count", 3)
 	viper.SetDefault("download_resume_enabled", true)
 	viper.SetDefault("download_filename_template", "")
+	viper.SetDefault("download_batch_number", true) // 批量下载自动编号：序号越大越新
 	viper.SetDefault("download_timeout", 30*time.Minute)
 
 	viper.SetDefault("log_file", "logs/wx_channel.log")
