@@ -363,6 +363,12 @@ func (h *BatchHandler) HandleBatchStart(Conn *SunnyNet.HttpConn) bool {
 		concurrency = h.getConfig().DownloadConcurrency
 	}
 
+	// 下载目录（供前端点选模式展示"保存到哪里"）
+	downloadDir := ""
+	if resolved, err := h.getDownloadsDir(); err == nil {
+		downloadDir = resolved
+	}
+
 	utils.Info("🚀 [批量下载] 开始下载 %d 个视频，并发数: %d", len(req.Videos), concurrency)
 
 	// 启动后台下载
@@ -371,6 +377,7 @@ func (h *BatchHandler) HandleBatchStart(Conn *SunnyNet.HttpConn) bool {
 	h.sendSuccessResponse(Conn, map[string]interface{}{
 		"total":       len(req.Videos),
 		"concurrency": concurrency,
+		"downloadDir": downloadDir,
 	})
 	return true
 }

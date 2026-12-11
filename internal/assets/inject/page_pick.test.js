@@ -15,6 +15,20 @@ function makeNode(tag) {
     style: {},
     onclick: null,
     _text: '',
+    _html: '',
+    get innerHTML() { return this._html; },
+    set innerHTML(value) {
+      this._html = String(value == null ? '' : value);
+      this.children.length = 0;
+      // 简化解析：把带 id 的标签变成可查询子节点，供进度区测试使用
+      const idRegex = /<[a-zA-Z][^>]*\bid="([^"]+)"[^>]*>/g;
+      let match;
+      while ((match = idRegex.exec(this._html)) !== null) {
+        const child = makeNode('div');
+        child.setAttribute('id', match[1]);
+        this.appendChild(child);
+      }
+    },
     get parentNode() {
       return this.parent;
     },
@@ -223,4 +237,110 @@ test('exiting removes badges and clears listeners', () => {
   assert.equal(dom.listeners.length, 0);
   assert.equal(sandbox.__wx_batch_download_manager__.selectedItems.v1, undefined);
   assert.equal(cards[0].card.children.filter((child) => child.className === 'wx-page-pick-badge').length, 0);
+});
+
+// ==================== 回归测试：本次 bug 修复 ====================
+
+test('bug1: cover URL with different query params still matches', () => {
+  const cards = [makeCard('荒山改造第三天修桥记录', 'https://finder.video.qq.com/c1.jpg?sign=xyz&tp=webp')];
+  const videos = [
+    { id: 'v1', type: 'media', title: '荒山改造第三天修桥记录', thumbUrl: 'https://finder.video.qq.com/c1.jpg?sign=abc' },
+  ];
+  const { sandbox, dom, entered } = loadPicker(cards, videos);
+  assert.equal(entered, true);
+  assert.equal(sandbox.__wx_page_pick__.cards[0].videoId, 'v1', 'signature差异不应阻断封面匹配');
+});
+
+test('bug1: partial strong match fills remaining cards by order', () => {
+  // 三张卡片，只有第二张能强匹配；其余两张应按顺序兜底补齐，不再出现"点了没反应"
+  const cards = [
+    makeCard('标题A完全不同', 'https://finder.video.qq.com/aaa.jpg'),
+    makeCard('爆笑蹭饭现场实录', 'https://finder.video.qq.com/c2.jpg'),
+    makeCard('标题C完全不同', 'https://finder.video.qq.com/ccc.jpg'),
+  ];
+  const videos = [
+    { id: 'v1', type: 'media', title: '第一个视频标题', thumbUrl: 'https://finder.video.qq.com/v1.jpg' },
+    { id: 'v2', type: 'media', title: '爆笑蹭饭现场实录', thumbUrl: 'https://finder.video.qq.com/c2.jpg' },
+    { id: 'v3', type: 'media', title: '第三个视频标题', thumbUrl: 'https://finder.video.qq.com/v3.jpg' },
+  ];
+  const { sandbox, entered } = loadPicker(cards, videos);
+  assert.equal(entered, true);
+  const ids = sandbox.__wx_page_pick__.cards.map((c) => c.videoId);
+  assert.ok(ids.every((id) => !!id), '每张卡片都应匹配到视频: ' + JSON.stringify(ids));
+  assert.equal(ids[1], 'v2', '强匹配的卡片应保持正确');
+  assert.equal(new Set(ids).size, 3, '不应重复匹配同一视频');
+});
+
+test('bug2: exit button dispatched from capture phase even if page stops propagation', () => {
+  const cards = [makeCard('爆笑蹭饭现场实录', 'https://finder.video.qq.com/c2.jpg')];
+  const { sandbox, dom, entered } = loadPicker(cards, VIDEOS);
+  assert.equal(entered, true);
+  const exitBtn = dom.body.findAll((n) => n.id === 'wx-page-pick-exit')[0];
+  assert.ok(exitBtn, 'exit button should exist');
+
+  // 模拟捕获阶段点击工具栏按钮：应主动分发到 onclick（不再依赖冒泡）
+  let immediateStopped = false;
+  const entry = dom.listeners.find((item) => item.type === 'click');
+  entry.handler({
+    target: exitBtn,
+    altKey: false,
+    preventDefault() {},
+    stopPropagation() {},
+    stopImmediatePropagation() { immediateStopped = true; },
+  });
+
+  assert.equal(immediateStopped, true, 'toolbar click should stop page handlers');
+  assert.equal(dom.document.getElementById('wx-page-pick-bar'), null, 'bar should be removed');
+  assert.equal(sandbox.__wx_page_pick__.active, false, 'pick mode should be off');
+});
+
+test('bug3: progress row is built and exposes progress nodes', () => {
+  const cards = [makeCard('爆笑蹭饭现场实录', 'https://finder.video.qq.com/c2.jpg')];
+  const { sandbox, dom, entered } = loadPicker(cards, VIDEOS);
+  assert.equal(entered, true);
+  sandbox.__wx_page_pick_set_progress__('已完成 1/2', 50, '正在下载：某视频', 'downloads/');
+  assert.ok(dom.document.getElementById('wx-page-pick-progress'), 'progress row should exist');
+  assert.equal(dom.document.getElementById('wx-page-pick-progress-text').textContent, '已完成 1/2');
+  assert.equal(dom.document.getElementById('wx-page-pick-progress-pct').textContent, '50%');
+  assert.equal(dom.document.getElementById('wx-page-pick-progress-bar').style.width, '50%');
+  assert.equal(dom.document.getElementById('wx-page-pick-progress-dir').textContent, 'downloads/');
+});
+
+test('bug: repeated repaint/refresh never stacks duplicate badges (style restores on deselect)', () => {
+  const cards = [makeCard('爆笑蹭饭现场实录', 'https://finder.video.qq.com/c2.jpg')];
+  const { sandbox, dom, entered } = loadPicker(cards, VIDEOS);
+  assert.equal(entered, true);
+
+  const card = sandbox.__wx_page_pick__.cards[0];
+  const badgeCount = () => card.el.children.filter((c) => c.className === 'wx-page-pick-badge').length;
+
+  // 选中
+  click(dom, cards[0].img);
+  assert.equal(badgeCount(), 1);
+  assert.equal(card.badge.textContent, '✓');
+
+  // 模拟 MutationObserver 触发多次 refresh（重建 card 对象）
+  for (let i = 0; i < 3; i++) {
+    sandbox.__wx_page_pick_refresh__();
+    const refreshedCard = sandbox.__wx_page_pick__.cards[0];
+    assert.equal(
+      refreshedCard.el.children.filter((c) => c.className === 'wx-page-pick-badge').length,
+      1,
+      'refresh 不应叠加勾选圈'
+    );
+  }
+
+  // 用刷新后的 card 取消选中，样式应完全复原
+  const current = sandbox.__wx_page_pick__.cards[0];
+  const selected = !!sandbox.__wx_batch_download_manager__.selectedItems[current.videoId];
+  sandbox.__wx_batch_download_manager__.toggleSelect(current.videoId, !selected);
+  sandbox.__wx_page_pick_repaint__();
+  assert.equal(current.badge.textContent, '', '取消后勾选标记应清空');
+  assert.equal(current.el.style.outline, '', '取消后描边应清除');
+  assert.equal(current.overlay.style.opacity, '0', '取消后遮罩应隐藏');
+  assert.equal(badgeCount(), 1, '始终只有一个勾选圈');
+
+  // 退出后无残留
+  sandbox.__wx_page_pick_exit__(false);
+  assert.equal(card.el.children.filter((c) => c.className === 'wx-page-pick-badge').length, 0);
 });

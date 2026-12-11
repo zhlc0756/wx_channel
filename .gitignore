@@ -17,6 +17,11 @@ logs/
 .codex-cache/
 .tmp_runtime/
 tools/python/
+# WorkBuddy 本地记忆（含敏感凭据，禁止提交）
+.workbuddy/
+# 本地解压的发布包 / 运行目录（含编译产物与配置，不入库）
+/release/
+wx_channel_new.exe
 # ==================== 压缩文件 ====================
 # 所有压缩文件
 *.zip

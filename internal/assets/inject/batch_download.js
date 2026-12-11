@@ -1007,6 +1007,12 @@ async function __batch_download_selected__() {
       throw new Error(result.error || result.message || '启动批量下载失败');
     }
 
+    // 保存下载目录，供页面点选模式的进度区展示
+    if (data.downloadDir) {
+      __wx_batch_download_manager__.downloadDir = data.downloadDir;
+      __wx_page_pick__.downloadDir = data.downloadDir;
+    }
+
     __wx_log({ level: 'info', msg: '✅ 批量下载已启动，并发数: ' + (data.concurrency || 5) });
 
     // 等待100ms后立即查询一次进度（避免错过快速完成的下载）
@@ -1180,12 +1186,14 @@ function __reset_batch_download_ui__() {
 // 弹窗共用 __wx_batch_download_manager__.selectedItems，两种方式可以混用。
 var __wx_page_pick__ = {
   active: false,
-  cards: [],          // [{el, videoId, badge}]
+  cards: [],          // [{el, videoId, badge, overlay}]
   observer: null,
   docClick: null,
   bar: null,
   pollTimer: null,
-  downloading: false
+  downloading: false,
+  progressRow: null,  // 进度区 DOM
+  downloadDir: ''     // 下载保存目录
 };
 
 function __wx_page_pick_norm_text__(text) {
@@ -1206,10 +1214,32 @@ function __wx_page_pick_norm_cover__(url) {
   return value.replace(/^https?:\/\//i, '');
 }
 
+// 同一个封面可能来自不同域名/协议/签名，生成多个候选 key 提高命中率：
+// 完整路径（去协议去签名）、去域名路径、纯文件名。任一命中即视为同一视频。
+function __wx_page_pick_cover_keys__(url) {
+  var value = String(url || '').trim();
+  if (!value) return [];
+  var cut = value.indexOf('?');
+  if (cut >= 0) value = value.slice(0, cut);
+  cut = value.indexOf('#');
+  if (cut >= 0) value = value.slice(0, cut);
+  value = value.replace(/^https?:\/\//i, '').toLowerCase();
+  var keys = [];
+  if (value) keys.push(value);
+  var slash = value.indexOf('/');
+  if (slash >= 0) {
+    var path = value.slice(slash + 1);
+    if (path) keys.push(path);
+    var last = path.lastIndexOf('/');
+    if (last >= 0 && path.slice(last + 1)) keys.push(path.slice(last + 1));
+  }
+  return keys;
+}
+
 // 把页面卡片映射到采集到的视频数据。
 // cards: [{title, cover}]，videos: [{id, title, thumbUrl, coverUrl}]
 // 返回与 cards 等长的数组：命中为 video id，未命中为空字符串。
-// 只做封面与标题两种强匹配，宁可少选也不能把勾选记到别的视频上。
+// 策略：1) 封面多 key 精确匹配 2) 标题包含匹配 3) 顺序兜底（卡片与视频数量接近时按位置补齐）。
 function __wx_page_pick_match__(cards, videos) {
   var result = [];
   var used = {};
@@ -1221,27 +1251,31 @@ function __wx_page_pick_match__(cards, videos) {
     var id = String(video.id);
     var media = video.media || {};
     var covers = [video.thumbUrl, video.coverUrl, video.fullThumbUrl, media.thumbUrl, media.coverUrl];
-    for (var i = 0; i < covers.length; i++) {
-      var key = __wx_page_pick_norm_cover__(covers[i]);
-      if (key && !coverMap[key]) coverMap[key] = id;
-    }
+    covers.forEach(function (cover) {
+      __wx_page_pick_cover_keys__(cover).forEach(function (key) {
+        if (key && !coverMap[key]) coverMap[key] = id;
+      });
+    });
     titles.push({ id: id, norm: __wx_page_pick_norm_text__(video.title) });
   });
 
   (cards || []).forEach(function (card) {
     var id = '';
-    var coverKey = __wx_page_pick_norm_cover__(card && card.cover);
-    if (coverKey && coverMap[coverKey] && !used[coverMap[coverKey]]) {
-      id = coverMap[coverKey];
+    var coverKeys = __wx_page_pick_cover_keys__(card && card.cover);
+    for (var k = 0; k < coverKeys.length && !id; k++) {
+      var hitId = coverMap[coverKeys[k]];
+      if (hitId && !used[hitId]) id = hitId;
     }
     if (!id) {
       var cardNorm = __wx_page_pick_norm_text__(card && card.title);
-      if (cardNorm.length >= 6) {
+      if (cardNorm.length >= 2) {
         var hits = [];
         for (var i = 0; i < titles.length; i++) {
           var candidate = titles[i];
           if (!candidate.norm || used[candidate.id]) continue;
-          if (candidate.norm === cardNorm || candidate.norm.indexOf(cardNorm) === 0) {
+          if (candidate.norm === cardNorm ||
+              candidate.norm.indexOf(cardNorm) >= 0 ||
+              cardNorm.indexOf(candidate.norm) >= 0) {
             hits.push(candidate.id);
           }
         }
@@ -1251,6 +1285,21 @@ function __wx_page_pick_match__(cards, videos) {
     if (id) used[id] = true;
     result.push(id || '');
   });
+
+  // 顺序兜底：只要有一个卡片强匹配成功，说明卡片与视频来自同一批数据，
+  // 此时页面顺序与采集顺序一致，可用未占用的视频按位置补齐匹配不上的卡片。
+  // 全部都没匹配上时不补齐——交由调用方回退到列表弹窗（避免整页错配）。
+  var strongHits = result.filter(function (id) { return !!id; }).length;
+  if (strongHits > 0 && result.length <= titles.length) {
+    var unused = titles.filter(function (t) { return !used[t.id]; });
+    var cursor = 0;
+    for (var r = 0; r < result.length && cursor < unused.length; r++) {
+      if (result[r]) continue;
+      result[r] = unused[cursor].id;
+      used[result[r]] = true;
+      cursor++;
+    }
+  }
 
   return result;
 }
@@ -1269,45 +1318,73 @@ function __wx_page_pick_card_nodes__() {
 
 function __wx_page_pick_describe__(el) {
   var titleEl = el.querySelector('.title, [class*="title"], .desc');
+  var title = '';
+  if (titleEl) {
+    // 卡片标题常被截断到 title 属性里，优先取完整值
+    title = titleEl.getAttribute('title') || titleEl.textContent || '';
+  }
   var img = el.querySelector('img');
-  return {
-    el: el,
-    title: titleEl ? (titleEl.textContent || '') : '',
-    cover: img ? (img.currentSrc || img.getAttribute('src') || '') : ''
-  };
+  var cover = '';
+  if (img) {
+    cover = img.currentSrc || img.getAttribute('src') || img.getAttribute('data-src') ||
+      img.getAttribute('data-original') || '';
+  }
+  return { el: el, title: title, cover: cover };
 }
 
 function __wx_page_pick_badge__(card) {
-  if (card.badge) return card.badge;
   var el = card.el;
   if (!el.style.position || el.style.position === 'static') {
     el.style.position = 'relative';
   }
-  var badge = document.createElement('div');
-  badge.className = 'wx-page-pick-badge';
-  badge.style.cssText = 'position:absolute;top:8px;left:8px;width:22px;height:22px;border-radius:50%;' +
-    'border:2px solid rgba(255,255,255,0.92);background:rgba(0,0,0,0.38);z-index:20;' +
-    'display:flex;align-items:center;justify-content:center;color:#fff;font-size:13px;font-weight:700;' +
-    'pointer-events:none;box-sizing:border-box;';
-  el.appendChild(badge);
+  // 关键：MutationObserver 会在卡片 DOM 变化时触发 refresh 并重建 card 对象，
+  // 导致 card.badge 引用丢失。必须直接查 DOM 复用已有节点，绝不能重复 append，
+  // 否则每次 refresh 都叠加一个勾选圈，取消选中时旧的绿色 ✓ 无法清除。
+  var badge = el.querySelector('.wx-page-pick-badge');
+  var overlay = el.querySelector('.wx-page-pick-overlay');
+
+  if (!badge) {
+    badge = document.createElement('div');
+    badge.className = 'wx-page-pick-badge';
+    badge.style.cssText = 'position:absolute;top:8px;left:8px;width:24px;height:24px;border-radius:50%;' +
+      'border:2px solid rgba(255,255,255,0.92);background:rgba(0,0,0,0.42);z-index:20;' +
+      'display:flex;align-items:center;justify-content:center;color:#fff;font-size:14px;font-weight:700;' +
+      'box-shadow:0 2px 8px rgba(0,0,0,0.35), 0 0 0 1px rgba(0,0,0,0.15);' +
+      'pointer-events:none;box-sizing:border-box;transition:background .18s,border-color .18s,transform .18s;';
+    el.appendChild(badge);
+  }
+  if (!overlay) {
+    overlay = document.createElement('div');
+    overlay.className = 'wx-page-pick-overlay';
+    overlay.style.cssText = 'position:absolute;inset:0;background:rgba(7,193,96,0.18);' +
+      'border-radius:inherit;z-index:10;pointer-events:none;opacity:0;transition:opacity .18s;';
+    el.appendChild(overlay);
+  }
+
   card.badge = badge;
+  card.overlay = overlay;
   return badge;
 }
 
 function __wx_page_pick_paint__(card) {
   var selected = !!(card.videoId && __wx_batch_download_manager__.selectedItems[card.videoId]);
   var badge = __wx_page_pick_badge__(card);
+  var overlay = card.overlay;
   if (card.videoId) {
     badge.textContent = selected ? '✓' : '';
-    badge.style.background = selected ? '#07c160' : 'rgba(0,0,0,0.38)';
+    badge.style.background = selected ? '#07c160' : 'rgba(0,0,0,0.42)';
     badge.style.borderColor = selected ? '#07c160' : 'rgba(255,255,255,0.92)';
+    badge.style.transform = selected ? 'scale(1.08)' : 'scale(1)';
     card.el.style.outline = selected ? '3px solid #07c160' : '';
     card.el.style.outlineOffset = selected ? '-3px' : '';
+    if (overlay) overlay.style.opacity = selected ? '1' : '0';
   } else {
-    badge.textContent = '';
+    badge.textContent = '—';
     badge.style.background = 'rgba(0,0,0,0.55)';
     badge.style.borderColor = 'rgba(255,255,255,0.45)';
+    badge.style.transform = 'scale(1)';
     card.el.style.outline = '';
+    if (overlay) overlay.style.opacity = '0';
   }
 }
 
@@ -1349,6 +1426,7 @@ function __wx_page_pick_find_card__(target) {
 function __wx_page_pick_update_bar__() {
   var state = __wx_page_pick__;
   if (!state.countNode) return;
+  if (state.downloading) return; // 下载中由进度逻辑接管文案
   var selected = __wx_batch_download_manager__.getSelectedVideos().length;
   state.countNode.textContent = '已选 ' + selected + ' 个';
   if (state.startBtn && !state.downloading) {
@@ -1358,14 +1436,63 @@ function __wx_page_pick_update_bar__() {
   }
 }
 
+// 在工具栏下方插入进度区（进度条 + 状态文案），供下载中实时反馈。
+function __wx_page_pick_progress_row__() {
+  var state = __wx_page_pick__;
+  if (state.progressRow) return state.progressRow;
+  var row = document.createElement('div');
+  row.setAttribute('id', 'wx-page-pick-progress');
+  row.style.cssText = 'display:none;padding-top:10px;border-top:1px solid rgba(255,255,255,0.08);' +
+    'width:100%;';
+  row.innerHTML =
+    '<div style="display:flex;justify-content:space-between;align-items:center;gap:12px;margin-bottom:8px;">' +
+    '<span id="wx-page-pick-progress-text" style="font-size:12px;color:#07c160;font-weight:500;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;">准备中…</span>' +
+    '<span id="wx-page-pick-progress-pct" style="font-size:12px;color:#9aa0a6;font-variant-numeric:tabular-nums;flex:0 0 auto;">0%</span>' +
+    '</div>' +
+    '<div style="background:rgba(255,255,255,0.10);height:6px;border-radius:99px;overflow:hidden;">' +
+    '<div id="wx-page-pick-progress-bar" style="background:linear-gradient(90deg,#06d6a0,#07c160);height:100%;width:0%;border-radius:99px;transition:width .3s ease;"></div>' +
+    '</div>' +
+    '<div id="wx-page-pick-progress-current" style="font-size:11px;color:#9aa0a6;margin-top:8px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;"></div>' +
+    '<div id="wx-page-pick-progress-dir" style="font-size:11px;color:#6f757e;margin-top:4px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;"></div>';
+  state.bar.appendChild(row);
+  state.progressRow = row;
+  return row;
+}
+
+function __wx_page_pick_set_progress__(text, pct, current, dir) {
+  __wx_page_pick_progress_row__();
+  var row = document.getElementById('wx-page-pick-progress');
+  var textNode = document.getElementById('wx-page-pick-progress-text');
+  var pctNode = document.getElementById('wx-page-pick-progress-pct');
+  var barNode = document.getElementById('wx-page-pick-progress-bar');
+  var curNode = document.getElementById('wx-page-pick-progress-current');
+  var dirNode = document.getElementById('wx-page-pick-progress-dir');
+  if (row) row.style.display = 'block';
+  if (textNode && text) textNode.textContent = text;
+  if (pctNode) pctNode.textContent = Math.round(pct) + '%';
+  if (barNode) barNode.style.width = Math.max(0, Math.min(100, pct)) + '%';
+  if (curNode && current) curNode.textContent = current;
+  if (dirNode && dir) dirNode.textContent = dir;
+}
+
 function __wx_page_pick_make_button__(id, label, extraStyle, onClick) {
   var button = document.createElement('button');
   button.type = 'button';
   button.setAttribute('id', id);
   button.textContent = label;
-  button.style.cssText = 'background:rgba(255,255,255,0.12);color:#f3f4f6;border:none;padding:6px 12px;' +
-    'border-radius:6px;cursor:pointer;font-size:13px;font-family:inherit;' + (extraStyle || '');
+  button.style.cssText = 'flex:0 0 auto;white-space:nowrap;display:inline-flex;align-items:center;justify-content:center;' +
+    'min-height:30px;padding:6px 14px;border-radius:8px;border:1px solid rgba(255,255,255,0.08);' +
+    'background:rgba(255,255,255,0.08);color:#e8eaed;font-size:13px;font-weight:500;font-family:inherit;' +
+    'line-height:1.2;cursor:pointer;user-select:none;transition:background .16s,transform .12s,border-color .16s;' +
+    (extraStyle || '');
   button.onclick = onClick;
+  // hover / active 反馈（用内联事件，避免依赖外部 CSS）
+  button.onmouseenter = function () {
+    if (!button.disabled) button.style.background = 'rgba(255,255,255,0.16)';
+  };
+  button.onmouseleave = function () {
+    if (!button.disabled) button.style.background = 'rgba(255,255,255,0.08)';
+  };
   return button;
 }
 
@@ -1373,18 +1500,28 @@ function __wx_page_pick_build_bar__() {
   var state = __wx_page_pick__;
   var bar = document.createElement('div');
   bar.setAttribute('id', 'wx-page-pick-bar');
-  bar.style.cssText = 'position:fixed;left:50%;transform:translateX(-50%);bottom:24px;z-index:100000;' +
-    'display:flex;align-items:center;gap:10px;background:rgba(28,28,28,0.96);color:#e5e5e5;' +
-    'padding:10px 16px;border-radius:10px;box-shadow:0 8px 24px rgba(0,0,0,0.45);' +
+  // 外层改为纵向布局：第一行按钮、第二行进度，彻底解决按钮被挤压竖排的问题
+  bar.style.cssText = 'position:fixed;left:50%;transform:translateX(-50%);bottom:22px;z-index:100000;' +
+    'display:flex;flex-direction:column;gap:10px;max-width:calc(100vw - 32px);' +
+    'background:rgba(24,26,31,0.94);color:#e8eaed;' +
+    'padding:12px 16px;border-radius:14px;border:1px solid rgba(255,255,255,0.09);' +
+    'box-shadow:0 12px 40px rgba(0,0,0,0.55), 0 2px 8px rgba(0,0,0,0.3);' +
+    'backdrop-filter:blur(14px);-webkit-backdrop-filter:blur(14px);' +
     'font-family:-apple-system,BlinkMacSystemFont,"Segoe UI",Roboto,Arial,sans-serif;font-size:13px;';
+
+  // ---- 第一行：已选数量 + 操作按钮（nowrap 横向排列）----
+  var actions = document.createElement('div');
+  actions.setAttribute('id', 'wx-page-pick-actions');
+  actions.style.cssText = 'display:flex;align-items:center;gap:8px;flex-wrap:nowrap;white-space:nowrap;';
 
   var countNode = document.createElement('span');
   countNode.setAttribute('id', 'wx-page-pick-count');
-  countNode.style.cssText = 'font-size:13px;color:#07c160;min-width:72px;';
+  countNode.style.cssText = 'flex:0 0 auto;font-size:13px;font-weight:600;color:#07c160;' +
+    'padding:4px 10px;background:rgba(7,193,96,0.12);border-radius:8px;margin-right:2px;';
   countNode.textContent = '已选 0 个';
-  bar.appendChild(countNode);
+  actions.appendChild(countNode);
 
-  bar.appendChild(__wx_page_pick_make_button__('wx-page-pick-all', '全选', '', function () {
+  actions.appendChild(__wx_page_pick_make_button__('wx-page-pick-all', '全选', '', function () {
     var videos = __wx_page_pick_videos__();
     for (var i = 0; i < videos.length; i++) {
       var video = videos[i];
@@ -1394,16 +1531,17 @@ function __wx_page_pick_build_bar__() {
     __wx_page_pick_repaint__();
   }));
 
-  bar.appendChild(__wx_page_pick_make_button__('wx-page-pick-clear', '清空', '', function () {
+  actions.appendChild(__wx_page_pick_make_button__('wx-page-pick-clear', '清空', '', function () {
     __wx_batch_download_manager__.selectedItems = {};
     __wx_page_pick_repaint__();
   }));
 
   var startBtn = __wx_page_pick_make_button__('wx-page-pick-start', '开始下载',
-    'background:#07c160;color:#fff;padding:6px 16px;font-weight:600;', function () {
+    'background:#07c160;border-color:#07c160;color:#fff;font-weight:600;', function () {
       if (__wx_page_pick__.downloading) return;
       if (__wx_batch_download_manager__.getSelectedVideos().length === 0) return;
       __wx_page_pick__.downloading = true;
+      __wx_page_pick_set_progress__('正在提交下载任务…', 0, '', '');
       var btn = __wx_page_pick__.startBtn;
       if (btn) {
         btn.disabled = true;
@@ -1412,22 +1550,37 @@ function __wx_page_pick_build_bar__() {
       }
       __batch_download_selected__().catch(function (err) {
         console.error('[页面点选] 启动批量下载失败:', err);
+        __wx_page_pick_set_progress__('❌ 启动失败：' + (err.message || err), 0, '', '');
+        __wx_page_pick__.downloading = false;
+        if (btn) {
+          btn.disabled = false;
+          btn.style.opacity = '1';
+          btn.textContent = '开始下载';
+        }
       }).then(function () {
         __wx_page_pick_poll__();
       });
     });
-  bar.appendChild(startBtn);
+  actions.appendChild(startBtn);
 
-  bar.appendChild(__wx_page_pick_make_button__('wx-page-pick-list', '列表', '', function () {
+  // 打开下载文件夹：后端接口按下载根目录解析，传 "." 即打开根目录
+  actions.appendChild(__wx_page_pick_make_button__('wx-page-pick-folder', '📂 打开文件夹',
+    'background:rgba(59,130,246,0.16);border-color:rgba(59,130,246,0.35);color:#93c5fd;', function () {
+      __wx_page_pick_open_folder__(this);
+    }));
+
+  actions.appendChild(__wx_page_pick_make_button__('wx-page-pick-list', '列表', '', function () {
     var videos = __wx_page_pick_videos__();
     var title = __wx_batch_download_manager__.title;
     __wx_page_pick_exit__(true);
     __show_batch_download_ui__(videos, title);
   }));
 
-  bar.appendChild(__wx_page_pick_make_button__('wx-page-pick-exit', '退出', '', function () {
+  actions.appendChild(__wx_page_pick_make_button__('wx-page-pick-exit', '退出', '', function () {
     __wx_page_pick_exit__(false);
   }));
+
+  bar.appendChild(actions);
 
   document.body.appendChild(bar);
   state.bar = bar;
@@ -1436,11 +1589,52 @@ function __wx_page_pick_build_bar__() {
   return bar;
 }
 
+// 打开下载文件夹：复用后端 /open_folder 接口，传 "." 打开下载根目录。
+// 若已拿到具体 downloadDir 则优先用它（例如某个作者的子目录）。
+function __wx_page_pick_open_folder__(btn) {
+  if (typeof fetch !== 'function') return;
+  var target = __wx_page_pick__.downloadDir || '.';
+  var origText = btn ? btn.textContent : '';
+  if (btn) { btn.disabled = true; btn.textContent = '打开中…'; }
+  fetch('/__wx_channels_api/open_folder', {
+    method: 'POST',
+    headers: __wx_channels_batch_api_headers__(),
+    body: JSON.stringify({ path: target })
+  })
+    .then(function (res) { return res.json().catch(function () { return null; }); })
+    .then(function (data) {
+      if (btn) {
+        btn.disabled = false;
+        if (data && data.success) {
+          btn.textContent = '✓ 已打开';
+        } else {
+          btn.textContent = '打开失败';
+          var reason = (data && (data.error || data.message)) || '未知原因';
+          __wx_log({ level: 'warn', msg: '打开下载文件夹失败: ' + reason });
+        }
+        setTimeout(function () { if (btn) btn.textContent = origText; }, 1600);
+      }
+    })
+    .catch(function (err) {
+      if (btn) {
+        btn.disabled = false;
+        btn.textContent = '打开失败';
+        setTimeout(function () { if (btn) btn.textContent = origText; }, 1600);
+      }
+      __wx_log({ level: 'warn', msg: '打开下载文件夹失败: ' + (err.message || err) });
+    });
+}
+
 function __wx_page_pick_poll__() {
   var state = __wx_page_pick__;
   if (state.pollTimer) return;
+  __wx_page_pick_progress_row__();
+  __wx_page_pick_set_progress__('正在启动下载…', 0, '', '');
   state.pollTimer = setInterval(function () {
-    fetch('/__wx_channels_api/batch_progress', { headers: __wx_channels_batch_api_headers__() })
+    fetch('/__wx_channels_api/batch_progress', {
+      method: 'POST',
+      headers: __wx_channels_batch_api_headers__()
+    })
       .then(function (res) { return res.ok ? res.json() : null; })
       .then(function (resp) {
         var data = resp && (resp.data || resp);
@@ -1449,27 +1643,71 @@ function __wx_page_pick_poll__() {
         var done = data.done || 0;
         var failed = data.failed || 0;
         var skipped = data.skipped || 0;
+        var running = data.running || 0;
+        var finished = done + failed + skipped;
+        var pct = total > 0 ? (finished / total) * 100 : 0;
+
+        // 当前正在下载的任务（并发时展示第一个 + 数量）
+        var currentTasks = data.currentTasks || [];
+        var currentText = '';
         if (state.countNode) {
-          state.countNode.textContent = '进度 ' + (done + failed + skipped) + '/' + total +
-            (failed ? '（失败 ' + failed + '）' : '') + (skipped ? '（跳过 ' + skipped + '）' : '');
+          state.countNode.textContent = '进度 ' + finished + '/' + total +
+            (running ? '（下载中 ' + running + '）' : '');
         }
-        if (total > 0 && done + failed + skipped >= total) {
+        if (currentTasks.length > 0) {
+          var first = currentTasks[0];
+          var partProgress = typeof first.progress === 'number' ? first.progress : 0;
+          currentText = '正在下载：' + (first.title || first.id || '未命名') +
+            (partProgress > 0 ? ' · ' + partProgress.toFixed(0) + '%' : '') +
+            (currentTasks.length > 1 ? '（其余 ' + (currentTasks.length - 1) + ' 个并行）' : '');
+          // 把正在下载任务的平均进度叠加到总进度，进度条更平滑
+          if (running > 0) {
+            var sum = 0;
+            for (var i = 0; i < currentTasks.length; i++) {
+              sum += typeof currentTasks[i].progress === 'number' ? currentTasks[i].progress : 0;
+            }
+            pct += (sum / currentTasks.length) * (running / total);
+          }
+        } else if (state.downloading && total > 0 && finished < total) {
+          currentText = '队列处理中，请稍候…';
+        }
+
+        var dirText = state.downloadDir ? '保存到：' + state.downloadDir : '';
+        __wx_page_pick_set_progress__(
+          '已完成 ' + finished + '/' + total +
+            (failed ? ' · 失败 ' + failed : '') +
+            (skipped ? ' · 跳过 ' + skipped : ''),
+          pct, currentText, dirText
+        );
+
+        if (total > 0 && finished >= total && running === 0) {
           clearInterval(state.pollTimer);
           state.pollTimer = null;
           state.downloading = false;
+          __wx_page_pick_set_progress__(
+            '✅ 全部完成：成功 ' + done + ' · 失败 ' + failed + ' · 跳过 ' + skipped,
+            100, '共 ' + total + ' 个任务已处理完毕', dirText
+          );
           if (state.startBtn) {
             state.startBtn.textContent = '开始下载';
             state.startBtn.disabled = false;
             state.startBtn.style.opacity = '1';
+            state.startBtn.style.cursor = 'pointer';
           }
-          if (state.countNode) {
-            state.countNode.textContent = '完成 ' + done + '/' + total;
-          }
+          __wx_log({
+            level: 'info',
+            msg: '✅ 批量下载完成：成功 ' + done + ' 个，失败 ' + failed + ' 个，跳过 ' + skipped + ' 个' +
+              (state.downloadDir ? '，保存到 ' + state.downloadDir : '')
+          });
         }
       })
-      .catch(function () {});
-  }, 2000);
+      .catch(function (err) {
+        console.warn('[页面点选] 进度查询失败:', err);
+        if (state.countNode) state.countNode.textContent = '进度查询中…';
+      });
+  }, 1500);
 }
+
 
 // 进入点选模式；返回 false 表示页面结构没识别出来，调用方应回退到列表弹窗。
 function __wx_page_pick_enter__(videos, title) {
@@ -1514,6 +1752,23 @@ function __wx_page_pick_enter__(videos, title) {
   // 拦截卡片点击：默认行为是打开视频，点选模式下改为切换选中；按住 Alt 仍然打开。
   __wx_page_pick__.docClick = function (event) {
     if (!__wx_page_pick__.active) return;
+    var state = __wx_page_pick__;
+
+    // 底部工具栏的按钮点击主动分发：微信视频号页面在捕获阶段可能先调用
+    // stopImmediatePropagation，导致按钮的 onclick（冒泡阶段）永远收不到。
+    // 这里在同一个捕获监听器里识别并立即执行，保证「退出/开始下载」等按钮始终可用。
+    if (state.bar && typeof state.bar.contains === 'function' && state.bar.contains(event.target)) {
+      var btn = event.target;
+      while (btn && btn !== state.bar && !btn.id) btn = btn.parentNode;
+      if (btn && btn !== state.bar && typeof btn.onclick === 'function') {
+        event.preventDefault();
+        event.stopPropagation();
+        if (event.stopImmediatePropagation) event.stopImmediatePropagation();
+        btn.onclick();
+      }
+      return;
+    }
+
     var card = __wx_page_pick_find_card__(event.target);
     if (!card) return;
     if (event.altKey) return;
@@ -1535,14 +1790,39 @@ function __wx_page_pick_enter__(videos, title) {
     var grid = nodes[0].parentNode;
     if (grid && typeof MutationObserver === 'function') {
       var refreshTimer = null;
-      __wx_page_pick__.observer = new MutationObserver(function () {
+      // 只关心"新卡片节点"的加入；忽略我们给卡片加勾选圈/改样式造成的属性变动，
+      // 否则会形成 变动->refresh->再变动 的死循环（之前勾选圈叠加的根因）。
+      function isPickNoise(record) {
+        if (record.type === 'attributes') return true; // style 变化一律忽略
+        var added = record.addedNodes || [];
+        var removed = record.removedNodes || [];
+        for (var j = 0; j < added.length; j++) {
+          if (added[j].nodeType === 1 &&
+              (added[j].className === 'wx-page-pick-badge' || added[j].className === 'wx-page-pick-overlay')) {
+            return true;
+          }
+        }
+        for (var k = 0; k < removed.length; k++) {
+          if (removed[k].nodeType === 1 &&
+              (removed[k].className === 'wx-page-pick-badge' || removed[k].className === 'wx-page-pick-overlay')) {
+            return true;
+          }
+        }
+        return false;
+      }
+      __wx_page_pick__.observer = new MutationObserver(function (records) {
+        var meaningful = false;
+        for (var i = 0; i < records.length; i++) {
+          if (!isPickNoise(records[i])) { meaningful = true; break; }
+        }
+        if (!meaningful) return;
         if (refreshTimer) return;
         refreshTimer = setTimeout(function () {
           refreshTimer = null;
           __wx_page_pick_refresh__();
         }, 200);
       });
-      __wx_page_pick__.observer.observe(grid, { childList: true, subtree: true });
+      __wx_page_pick__.observer.observe(grid, { childList: true, subtree: true, attributes: true, attributeFilter: ['style'] });
     }
   } catch (err) {
     console.warn('[页面点选] 监听列表变化失败:', err);
@@ -1567,9 +1847,22 @@ function __wx_page_pick_exit__(keepSelection) {
   }
   for (var i = 0; i < __wx_page_pick__.cards.length; i++) {
     var card = __wx_page_pick__.cards[i];
+    var el = card.el;
+    // 按 DOM 查询清除，兼容 card 对象被 refresh 重建、引用丢失的情况
+    var badges = el.querySelectorAll ? el.querySelectorAll('.wx-page-pick-badge') : [];
+    for (var b = 0; b < badges.length; b++) {
+      if (badges[b].parentNode) badges[b].parentNode.removeChild(badges[b]);
+    }
+    var overlays = el.querySelectorAll ? el.querySelectorAll('.wx-page-pick-overlay') : [];
+    for (var o = 0; o < overlays.length; o++) {
+      if (overlays[o].parentNode) overlays[o].parentNode.removeChild(overlays[o]);
+    }
     if (card.badge && card.badge.parentNode) card.badge.parentNode.removeChild(card.badge);
-    card.el.style.outline = '';
-    card.el.style.outlineOffset = '';
+    if (card.overlay && card.overlay.parentNode) card.overlay.parentNode.removeChild(card.overlay);
+    card.badge = null;
+    card.overlay = null;
+    el.style.outline = '';
+    el.style.outlineOffset = '';
   }
   __wx_page_pick__.cards = [];
   if (__wx_page_pick__.bar && __wx_page_pick__.bar.parentNode) {
@@ -1578,6 +1871,7 @@ function __wx_page_pick_exit__(keepSelection) {
   __wx_page_pick__.bar = null;
   __wx_page_pick__.countNode = null;
   __wx_page_pick__.startBtn = null;
+  __wx_page_pick__.progressRow = null;
   __wx_page_pick__.downloading = false;
   __wx_page_pick__.active = false;
   if (!keepSelection) {
