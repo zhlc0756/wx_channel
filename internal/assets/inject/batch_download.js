@@ -1060,6 +1060,7 @@ async function __batch_download_selected__() {
             var total = data.total || 0;
             var done = data.done || 0;
             var failed = data.failed || 0;
+            var skipped = data.skipped || 0;
             var running = data.running || 0;
 
             console.log('[批量下载] 解析后:', { total: total, done: done, failed: failed, running: running });
@@ -1106,9 +1107,13 @@ async function __batch_download_selected__() {
             }
 
             // 检查是否完成
-            if (total > 0 && done + failed >= total && running === 0) {
+            if (total > 0 && done + failed + skipped >= total && running === 0) {
               clearInterval(pollInterval);
-              __wx_log({ level: 'info', msg: '✅ 批量下载完成: 成功 ' + done + ' 个, 失败 ' + failed + ' 个' });
+              var summary = '✅ 批量下载完成: 成功 ' + done + ' 个, 失败 ' + failed + ' 个';
+              if (skipped > 0) {
+                summary += ', 跳过 ' + skipped + ' 个（微信未提供原画，batch_quality=original）';
+              }
+              __wx_log({ level: 'info', msg: summary });
               __reset_batch_download_ui__();
             }
           } else {

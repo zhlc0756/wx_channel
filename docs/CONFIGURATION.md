@@ -86,6 +86,9 @@ download_filename_template: ""
 # 批量下载自动编号（默认开启）：文件名前缀 001_，序号越大视频越新
 download_batch_number: true
 
+# 批量下载清晰度：best=最高可用；original=只用原画，没有原画的跳过
+batch_quality: best
+
 # 对标雷达默认关闭；修改后需重启程序
 radar_enabled: false
 ```
@@ -95,6 +98,7 @@ radar_enabled: false
 * 模板字段缺失时会自动跳过，回退到默认命名策略。
 * 批量下载默认在文件名前加补零序号（`001_标题.mp4`）：同一批任务里最旧的一条是 `001`，序号越大代表视频越新；模板中出现 `{index}` 时改为在模板位置渲染，不再加前缀。
 * 关闭自动编号：`download_batch_number: false`，单视频下载始终不带序号。
+* `batch_quality`：`best`（默认）优先原画、没有原画取最高码率转码档；`original` 只下原画，微信未提供原画的视频跳过并写日志。
 * `radar_enabled` 属于配置持有项，本地控制台只展示状态，不负责持久化该值。
 
 ### 命令行参数

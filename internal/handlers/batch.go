@@ -424,8 +424,20 @@ func (h *BatchHandler) startBatchDownload(forceRedownload bool) {
 				default:
 				}
 
+				h.mu.RLock()
+				skipReason := h.batchQualitySkipReason(&h.tasks[taskIdx])
+				h.mu.RUnlock()
+
 				h.mu.Lock()
 				task := &h.tasks[taskIdx]
+				if skipReason != "" {
+					task.Status = "skipped"
+					task.Error = skipReason
+					task.Progress = 0
+					h.mu.Unlock()
+					utils.Warn("⏭️ [Worker %d] 跳过（%s）: %s", workerID, skipReason, task.Title)
+					continue
+				}
 				task.Status = "downloading"
 				h.mu.Unlock()
 
@@ -494,16 +506,23 @@ func (h *BatchHandler) startBatchDownload(forceRedownload bool) {
 
 	// 统计结果
 	h.mu.RLock()
-	done, failed := 0, 0
+	done, failed, skipped := 0, 0, 0
 	for _, t := range h.tasks {
-		if t.Status == "done" {
+		switch t.Status {
+		case "done":
 			done++
-		} else if t.Status == "failed" {
+		case "failed":
 			failed++
+		case "skipped":
+			skipped++
 		}
 	}
 	h.mu.RUnlock()
 
+	if skipped > 0 {
+		utils.Info("✅ [批量下载] 全部完成！成功: %d, 失败: %d, 跳过: %d（未提供原画）", done, failed, skipped)
+		return
+	}
 	utils.Info("✅ [批量下载] 全部完成！成功: %d, 失败: %d", done, failed)
 }
 
@@ -523,6 +542,24 @@ func (h *BatchHandler) batchSequence(taskIdx int) (int, int) {
 		return 0, 0
 	}
 	return total - taskIdx, total
+}
+
+// batchQualitySkipReason 判断任务是否应按 batch_quality: original 跳过。
+// 转码档位通过在播放地址上追加 X-snsvideoflag=<档位> 请求，地址里没有该参数
+// 视为原画流；因此只需看 URL，不依赖前端是否上报 fileFormat。
+func (h *BatchHandler) batchQualitySkipReason(task *BatchTask) string {
+	cfg := h.getConfig()
+	if cfg == nil || task == nil {
+		return ""
+	}
+	mode := strings.ToLower(strings.TrimSpace(cfg.BatchQuality))
+	if mode != "original" && mode != "origin" {
+		return ""
+	}
+	if strings.Contains(task.URL, "X-snsvideoflag=") {
+		return "微信未提供原画，已按 batch_quality: original 跳过"
+	}
+	return ""
 }
 
 // downloadVideo 下载单个视频（带重试和断点续传）
@@ -1066,7 +1103,7 @@ func (h *BatchHandler) HandleBatchProgress(Conn *SunnyNet.HttpConn) bool {
 
 	h.mu.RLock()
 	total := len(h.tasks)
-	done, failed, running := 0, 0, 0
+	done, failed, skipped, running := 0, 0, 0, 0
 	var downloadingTasks []map[string]interface{}
 	var allTasks []map[string]interface{}
 	isRunning := h.running // 检查是否正在运行
@@ -1089,6 +1126,8 @@ func (h *BatchHandler) HandleBatchProgress(Conn *SunnyNet.HttpConn) bool {
 			done++
 		case "failed":
 			failed++
+		case "skipped":
+			skipped++
 		case "downloading":
 			// 只有在真正运行中时才统计为 running
 			if isRunning {
@@ -1103,6 +1142,7 @@ func (h *BatchHandler) HandleBatchProgress(Conn *SunnyNet.HttpConn) bool {
 		"total":   total,
 		"done":    done,
 		"failed":  failed,
+		"skipped": skipped,
 		"running": running,
 		"tasks":   allTasks,
 	}

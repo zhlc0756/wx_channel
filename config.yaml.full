@@ -54,6 +54,10 @@ download_filename_template: ""
 # 同一批任务里最旧的一条是 1，序号越大代表视频越新。
 download_batch_number: true
 
+# 批量下载清晰度：best=最高可用（原画优先，没有原画就用最高码率转码档）
+# original=只用原画，微信未提供原画的视频会被跳过并记入日志
+batch_quality: best
+
 # 下载超时时间（分钟）
 download_timeout: 30
 

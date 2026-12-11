@@ -139,6 +139,17 @@ wx_channel --finder-mode restore     # 恢复微信原生渲染
 - 文件名模板支持 `{index}` 变量，可把序号放到任意位置，例如 `{index}_{date}_{title}`；模板里出现 `{index}` 时不再自动加前缀。
 - 关闭方式：`config.yaml` 中设置 `download_batch_number: false`，单视频下载始终不带序号。
 
+### 批量下载的清晰度
+
+批量下载没有逐条选清晰度的入口，统一由 `batch_quality` 决定：
+
+| 取值 | 行为 |
+| --- | --- |
+| `best`（默认） | 微信给了原画就下原画；没给原画就用码率最高的转码档，即单视频菜单里的「最高可用画质」 |
+| `original` | 只下原画；微信没提供原画的视频直接跳过，打 `⏭️` 日志并计入「跳过」数量 |
+
+判断依据是播放地址里有没有 `X-snsvideoflag=<档位>`：有就是转码档，没有视为原画流。想确认某条视频到底拿到什么，看下载记录里的「分辨率」字段即可。
+
 ## 界面预览
 
 ![主界面](assets/jietu.png)
@@ -209,6 +220,7 @@ wx_channel uninstall             # 卸载根证书
 | `download_connections` | `8` | 单文件下载连接数 |
 | `download_filename_template` | 空 | 自定义文件名模板 |
 | `download_batch_number` | `true` | 批量下载文件名自动编号，`false` 关闭 |
+| `batch_quality` | `best` | 批量下载清晰度：`best` 最高可用，`original` 只用原画 |
 | `log_file` | `logs/wx_channel.log` | 日志路径，默认 5 MB 轮转 |
 | `cloud_enabled` | 构建决定 | Insight 云端连接，普通发行版构建时关闭 |
 | `radar_enabled` | `false` | 竞品监控雷达，默认关闭 |
