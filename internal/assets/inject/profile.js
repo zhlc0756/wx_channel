@@ -382,7 +382,17 @@ window.__wx_channels_profile_collector = {
           var title = __wx_is_account_like_page__()
             ? ('赞和收藏 - ' + self.currentLikeTabLabel)
             : __wx_profile_list_page_title__();
-          __show_batch_download_ui__(filteredVideos, title);
+          // 优先进入页面点选：直接点缩略图勾选；页面结构识别不出来时回退列表弹窗
+          var entered = false;
+          try {
+            entered = typeof __wx_page_pick_enter__ === 'function' &&
+              __wx_page_pick_enter__(filteredVideos, title);
+          } catch (pickErr) {
+            console.warn('[Profile] 页面点选不可用，回退列表弹窗:', pickErr);
+          }
+          if (!entered) {
+            __show_batch_download_ui__(filteredVideos, title);
+          }
         }
       };
 

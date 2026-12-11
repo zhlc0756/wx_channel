@@ -218,3 +218,57 @@ test('batch API receives only selections in the active tab', async () => {
   assert.deepEqual(ids(requests[1].videos), ['r1']);
   assert.equal(manager.isDownloading, false);
 });
+
+// ==================== 页面点选：卡片与视频数据的匹配 ====================
+
+test('page pick matches covers regardless of scheme and query', () => {
+  const { sandbox } = loadBatch();
+  const videos = [{
+    id: 'v1',
+    title: '荒山改造第三天',
+    thumbUrl: 'https://finder.video.qq.com/251/cover.jpg?x=1&y=2',
+  }];
+  const matched = sandbox.__wx_page_pick_match__(
+    [{ title: '', cover: 'http://finder.video.qq.com/251/cover.jpg' }],
+    videos,
+  );
+  assert.deepEqual(Array.from(matched), ['v1']);
+});
+
+test('page pick matches truncated titles by prefix', () => {
+  const { sandbox } = loadBatch();
+  const videos = [{ id: 'v1', title: '从四川达州到贵州铜仁全程800多公里来见我远在贵州的好哥们' }];
+  const matched = sandbox.__wx_page_pick_match__(
+    [{ title: '从四川达州到贵州铜仁全程800多公里来见我远在贵州的好哥们…', cover: '' }],
+    videos,
+  );
+  assert.deepEqual(Array.from(matched), ['v1']);
+});
+
+test('page pick refuses ambiguous titles instead of guessing', () => {
+  const { sandbox } = loadBatch();
+  const videos = [
+    { id: 'v1', title: '荒山改造第三天修桥记录' },
+    { id: 'v2', title: '荒山改造第三天修路记录' },
+  ];
+  const matched = sandbox.__wx_page_pick_match__([{ title: '荒山改造第三天修', cover: '' }], videos);
+  assert.deepEqual(Array.from(matched), ['']);
+});
+
+test('page pick never assigns one video to two cards', () => {
+  const { sandbox } = loadBatch();
+  const videos = [{ id: 'v1', title: '同一个标题的短视频内容', thumbUrl: 'https://a.test/c.jpg' }];
+  const matched = sandbox.__wx_page_pick_match__([
+    { title: '同一个标题的短视频内容', cover: 'https://a.test/c.jpg' },
+    { title: '同一个标题的短视频内容', cover: 'https://a.test/c.jpg' },
+  ], videos);
+  assert.deepEqual(Array.from(matched), ['v1', '']);
+});
+
+test('page pick leaves unknown cards unselected', () => {
+  const { sandbox } = loadBatch();
+  const matched = sandbox.__wx_page_pick_match__([{ title: '完全无关的标题内容', cover: 'https://x.test/z.jpg' }], [
+    { id: 'v1', title: '另一个视频', thumbUrl: 'https://a.test/c.jpg' },
+  ]);
+  assert.deepEqual(Array.from(matched), ['']);
+});

@@ -129,6 +129,7 @@ const sandbox = {
   document: {
     readyState: 'loading', addEventListener() {}, getElementById() { return null; },
     querySelector(selector) { return selector === '.profile-info .opr-area' ? container : null; },
+    querySelectorAll() { return []; },
     createElement() { return { style: {}, set innerHTML(value) { this.textContent = value.replace(/<[^>]*>/g, ''); } }; },
   },
 };

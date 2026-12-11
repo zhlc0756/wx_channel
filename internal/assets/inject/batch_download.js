@@ -173,6 +173,7 @@ function __show_batch_download_ui__(videos, title) {
     '<div style="font-size:15px;font-weight:500;color:#fff;">' + __wx_batch_download_manager__.title + '</div>' +
     '<div style="display:flex;align-items:center;gap:12px;">' +
     '<div id="batch-total-count" style="font-size:13px;color:#999;"></div>' +
+    '<button type="button" id="batch-pick-page-btn" style="background:rgba(255,255,255,0.1);color:#ddd;border:none;padding:4px 10px;border-radius:5px;cursor:pointer;font-size:12px;font-family:inherit;" title="回到页面直接点缩略图勾选">页面点选</button>' +
     '<div id="batch-close-icon" style="cursor:pointer;color:#999;font-size:20px;line-height:1;padding:4px;" title="关闭">×</div>' +
     '</div>' +
     '</div>' +
@@ -344,6 +345,18 @@ function __show_batch_download_ui__(videos, title) {
     document.getElementById('batch-close-icon').onclick = function () {
       __close_batch_download_ui__();
     };
+
+    var pickPageBtn = document.getElementById('batch-pick-page-btn');
+    if (pickPageBtn) {
+      pickPageBtn.onclick = function () {
+        var videos = __wx_batch_download_manager__.videos.slice();
+        var title = __wx_batch_download_manager__.title;
+        __close_batch_download_ui__();
+        if (!__wx_page_pick_enter__(videos, title)) {
+          __show_batch_download_ui__(videos, title);
+        }
+      };
+    }
 
     // 监听实时进度更新
     document.removeEventListener('wx_download_progress', __handle_download_progress__); // 防止重复绑定
@@ -1159,6 +1172,417 @@ function __reset_batch_download_ui__() {
     if (progressDiv) progressDiv.style.display = 'none';
     if (progressBar) progressBar.style.width = '0%';
   }, 3000);
+}
+
+
+// ==================== 页面点选模式 ====================
+// 在视频号列表页直接把缩略图当成勾选项：点击卡片即选中，选中状态与列表
+// 弹窗共用 __wx_batch_download_manager__.selectedItems，两种方式可以混用。
+var __wx_page_pick__ = {
+  active: false,
+  cards: [],          // [{el, videoId, badge}]
+  observer: null,
+  docClick: null,
+  bar: null,
+  pollTimer: null,
+  downloading: false
+};
+
+function __wx_page_pick_norm_text__(text) {
+  return String(text == null ? '' : text)
+    .replace(/<[^>]*>/g, '')
+    .replace(/\s+/g, '')
+    .replace(/[.。…]+$/, '')
+    .trim();
+}
+
+function __wx_page_pick_norm_cover__(url) {
+  var value = String(url || '').trim();
+  if (!value) return '';
+  var cut = value.indexOf('?');
+  if (cut >= 0) value = value.slice(0, cut);
+  cut = value.indexOf('#');
+  if (cut >= 0) value = value.slice(0, cut);
+  return value.replace(/^https?:\/\//i, '');
+}
+
+// 把页面卡片映射到采集到的视频数据。
+// cards: [{title, cover}]，videos: [{id, title, thumbUrl, coverUrl}]
+// 返回与 cards 等长的数组：命中为 video id，未命中为空字符串。
+// 只做封面与标题两种强匹配，宁可少选也不能把勾选记到别的视频上。
+function __wx_page_pick_match__(cards, videos) {
+  var result = [];
+  var used = {};
+  var coverMap = {};
+  var titles = [];
+
+  (videos || []).forEach(function (video) {
+    if (!video || !video.id) return;
+    var id = String(video.id);
+    var media = video.media || {};
+    var covers = [video.thumbUrl, video.coverUrl, video.fullThumbUrl, media.thumbUrl, media.coverUrl];
+    for (var i = 0; i < covers.length; i++) {
+      var key = __wx_page_pick_norm_cover__(covers[i]);
+      if (key && !coverMap[key]) coverMap[key] = id;
+    }
+    titles.push({ id: id, norm: __wx_page_pick_norm_text__(video.title) });
+  });
+
+  (cards || []).forEach(function (card) {
+    var id = '';
+    var coverKey = __wx_page_pick_norm_cover__(card && card.cover);
+    if (coverKey && coverMap[coverKey] && !used[coverMap[coverKey]]) {
+      id = coverMap[coverKey];
+    }
+    if (!id) {
+      var cardNorm = __wx_page_pick_norm_text__(card && card.title);
+      if (cardNorm.length >= 6) {
+        var hits = [];
+        for (var i = 0; i < titles.length; i++) {
+          var candidate = titles[i];
+          if (!candidate.norm || used[candidate.id]) continue;
+          if (candidate.norm === cardNorm || candidate.norm.indexOf(cardNorm) === 0) {
+            hits.push(candidate.id);
+          }
+        }
+        if (hits.length === 1) id = hits[0];
+      }
+    }
+    if (id) used[id] = true;
+    result.push(id || '');
+  });
+
+  return result;
+}
+
+function __wx_page_pick_card_nodes__() {
+  if (typeof document === 'undefined' || !document || typeof document.querySelectorAll !== 'function') {
+    return [];
+  }
+  var selectors = ['.card-grid .card-wrp', '.card-wrp', '[class*="card-wrp"]'];
+  for (var i = 0; i < selectors.length; i++) {
+    var nodes = document.querySelectorAll(selectors[i]);
+    if (nodes && nodes.length > 0) return Array.prototype.slice.call(nodes);
+  }
+  return [];
+}
+
+function __wx_page_pick_describe__(el) {
+  var titleEl = el.querySelector('.title, [class*="title"], .desc');
+  var img = el.querySelector('img');
+  return {
+    el: el,
+    title: titleEl ? (titleEl.textContent || '') : '',
+    cover: img ? (img.currentSrc || img.getAttribute('src') || '') : ''
+  };
+}
+
+function __wx_page_pick_badge__(card) {
+  if (card.badge) return card.badge;
+  var el = card.el;
+  if (!el.style.position || el.style.position === 'static') {
+    el.style.position = 'relative';
+  }
+  var badge = document.createElement('div');
+  badge.className = 'wx-page-pick-badge';
+  badge.style.cssText = 'position:absolute;top:8px;left:8px;width:22px;height:22px;border-radius:50%;' +
+    'border:2px solid rgba(255,255,255,0.92);background:rgba(0,0,0,0.38);z-index:20;' +
+    'display:flex;align-items:center;justify-content:center;color:#fff;font-size:13px;font-weight:700;' +
+    'pointer-events:none;box-sizing:border-box;';
+  el.appendChild(badge);
+  card.badge = badge;
+  return badge;
+}
+
+function __wx_page_pick_paint__(card) {
+  var selected = !!(card.videoId && __wx_batch_download_manager__.selectedItems[card.videoId]);
+  var badge = __wx_page_pick_badge__(card);
+  if (card.videoId) {
+    badge.textContent = selected ? '✓' : '';
+    badge.style.background = selected ? '#07c160' : 'rgba(0,0,0,0.38)';
+    badge.style.borderColor = selected ? '#07c160' : 'rgba(255,255,255,0.92)';
+    card.el.style.outline = selected ? '3px solid #07c160' : '';
+    card.el.style.outlineOffset = selected ? '-3px' : '';
+  } else {
+    badge.textContent = '';
+    badge.style.background = 'rgba(0,0,0,0.55)';
+    badge.style.borderColor = 'rgba(255,255,255,0.45)';
+    card.el.style.outline = '';
+  }
+}
+
+function __wx_page_pick_repaint__() {
+  for (var i = 0; i < __wx_page_pick__.cards.length; i++) {
+    __wx_page_pick_paint__(__wx_page_pick__.cards[i]);
+  }
+  __wx_page_pick_update_bar__();
+}
+
+function __wx_page_pick_videos__() {
+  return __wx_batch_download_manager__.videos || [];
+}
+
+function __wx_page_pick_refresh__() {
+  if (!__wx_page_pick__.active) return;
+  var nodes = __wx_page_pick_card_nodes__();
+  if (!nodes.length) return;
+  var cards = nodes.map(__wx_page_pick_describe__);
+  var matched = __wx_page_pick_match__(cards, __wx_page_pick_videos__());
+
+  __wx_page_pick__.cards = cards.map(function (card, index) {
+    card.videoId = matched[index] || '';
+    return card;
+  });
+  __wx_page_pick_repaint__();
+  console.log('[页面点选] 刷新：卡片 ' + cards.length + ' 个，匹配 ' +
+    matched.filter(function (id) { return !!id; }).length + ' 个');
+}
+
+function __wx_page_pick_find_card__(target) {
+  var cards = __wx_page_pick__.cards;
+  for (var i = 0; i < cards.length; i++) {
+    if (cards[i].el === target || cards[i].el.contains(target)) return cards[i];
+  }
+  return null;
+}
+
+function __wx_page_pick_update_bar__() {
+  var state = __wx_page_pick__;
+  if (!state.countNode) return;
+  var selected = __wx_batch_download_manager__.getSelectedVideos().length;
+  state.countNode.textContent = '已选 ' + selected + ' 个';
+  if (state.startBtn && !state.downloading) {
+    state.startBtn.disabled = selected === 0;
+    state.startBtn.style.opacity = selected === 0 ? '0.5' : '1';
+    state.startBtn.style.cursor = selected === 0 ? 'not-allowed' : 'pointer';
+  }
+}
+
+function __wx_page_pick_make_button__(id, label, extraStyle, onClick) {
+  var button = document.createElement('button');
+  button.type = 'button';
+  button.setAttribute('id', id);
+  button.textContent = label;
+  button.style.cssText = 'background:rgba(255,255,255,0.12);color:#f3f4f6;border:none;padding:6px 12px;' +
+    'border-radius:6px;cursor:pointer;font-size:13px;font-family:inherit;' + (extraStyle || '');
+  button.onclick = onClick;
+  return button;
+}
+
+function __wx_page_pick_build_bar__() {
+  var state = __wx_page_pick__;
+  var bar = document.createElement('div');
+  bar.setAttribute('id', 'wx-page-pick-bar');
+  bar.style.cssText = 'position:fixed;left:50%;transform:translateX(-50%);bottom:24px;z-index:100000;' +
+    'display:flex;align-items:center;gap:10px;background:rgba(28,28,28,0.96);color:#e5e5e5;' +
+    'padding:10px 16px;border-radius:10px;box-shadow:0 8px 24px rgba(0,0,0,0.45);' +
+    'font-family:-apple-system,BlinkMacSystemFont,"Segoe UI",Roboto,Arial,sans-serif;font-size:13px;';
+
+  var countNode = document.createElement('span');
+  countNode.setAttribute('id', 'wx-page-pick-count');
+  countNode.style.cssText = 'font-size:13px;color:#07c160;min-width:72px;';
+  countNode.textContent = '已选 0 个';
+  bar.appendChild(countNode);
+
+  bar.appendChild(__wx_page_pick_make_button__('wx-page-pick-all', '全选', '', function () {
+    var videos = __wx_page_pick_videos__();
+    for (var i = 0; i < videos.length; i++) {
+      var video = videos[i];
+      if (!video || !video.id || video.canDownload === false || video.type === 'live') continue;
+      __wx_batch_download_manager__.toggleSelect(video.id, true);
+    }
+    __wx_page_pick_repaint__();
+  }));
+
+  bar.appendChild(__wx_page_pick_make_button__('wx-page-pick-clear', '清空', '', function () {
+    __wx_batch_download_manager__.selectedItems = {};
+    __wx_page_pick_repaint__();
+  }));
+
+  var startBtn = __wx_page_pick_make_button__('wx-page-pick-start', '开始下载',
+    'background:#07c160;color:#fff;padding:6px 16px;font-weight:600;', function () {
+      if (__wx_page_pick__.downloading) return;
+      if (__wx_batch_download_manager__.getSelectedVideos().length === 0) return;
+      __wx_page_pick__.downloading = true;
+      var btn = __wx_page_pick__.startBtn;
+      if (btn) {
+        btn.disabled = true;
+        btn.style.opacity = '0.6';
+        btn.textContent = '下载中...';
+      }
+      __batch_download_selected__().catch(function (err) {
+        console.error('[页面点选] 启动批量下载失败:', err);
+      }).then(function () {
+        __wx_page_pick_poll__();
+      });
+    });
+  bar.appendChild(startBtn);
+
+  bar.appendChild(__wx_page_pick_make_button__('wx-page-pick-list', '列表', '', function () {
+    var videos = __wx_page_pick_videos__();
+    var title = __wx_batch_download_manager__.title;
+    __wx_page_pick_exit__(true);
+    __show_batch_download_ui__(videos, title);
+  }));
+
+  bar.appendChild(__wx_page_pick_make_button__('wx-page-pick-exit', '退出', '', function () {
+    __wx_page_pick_exit__(false);
+  }));
+
+  document.body.appendChild(bar);
+  state.bar = bar;
+  state.countNode = countNode;
+  state.startBtn = startBtn;
+  return bar;
+}
+
+function __wx_page_pick_poll__() {
+  var state = __wx_page_pick__;
+  if (state.pollTimer) return;
+  state.pollTimer = setInterval(function () {
+    fetch('/__wx_channels_api/batch_progress', { headers: __wx_channels_batch_api_headers__() })
+      .then(function (res) { return res.ok ? res.json() : null; })
+      .then(function (resp) {
+        var data = resp && (resp.data || resp);
+        if (!data) return;
+        var total = data.total || 0;
+        var done = data.done || 0;
+        var failed = data.failed || 0;
+        var skipped = data.skipped || 0;
+        if (state.countNode) {
+          state.countNode.textContent = '进度 ' + (done + failed + skipped) + '/' + total +
+            (failed ? '（失败 ' + failed + '）' : '') + (skipped ? '（跳过 ' + skipped + '）' : '');
+        }
+        if (total > 0 && done + failed + skipped >= total) {
+          clearInterval(state.pollTimer);
+          state.pollTimer = null;
+          state.downloading = false;
+          if (state.startBtn) {
+            state.startBtn.textContent = '开始下载';
+            state.startBtn.disabled = false;
+            state.startBtn.style.opacity = '1';
+          }
+          if (state.countNode) {
+            state.countNode.textContent = '完成 ' + done + '/' + total;
+          }
+        }
+      })
+      .catch(function () {});
+  }, 2000);
+}
+
+// 进入点选模式；返回 false 表示页面结构没识别出来，调用方应回退到列表弹窗。
+function __wx_page_pick_enter__(videos, title) {
+  var nodes = __wx_page_pick_card_nodes__();
+  if (!nodes.length) {
+    console.log('[页面点选] 未找到视频卡片，回退列表模式');
+    return false;
+  }
+  if (!videos || !videos.length) return false;
+
+  __wx_page_pick_exit__(true);
+
+  // 同一批数据不清空已有勾选：从列表弹窗切过来时保留用户已经选好的内容。
+  var manager = __wx_batch_download_manager__;
+  var sameSet = manager.videos.length === videos.length && videos.every(function (video, index) {
+    return manager.videos[index] && manager.videos[index].id === video.id;
+  });
+  if (sameSet) {
+    if (title) manager.title = title;
+  } else {
+    manager.setVideos(videos, title || '视频列表');
+  }
+  manager.isVisible = false;
+
+  var cards = nodes.map(__wx_page_pick_describe__);
+  var matched = __wx_page_pick_match__(cards, __wx_page_pick_videos__());
+  var hit = matched.filter(function (id) { return !!id; }).length;
+  if (hit === 0) {
+    console.log('[页面点选] 卡片无法匹配到视频数据，回退列表模式');
+    return false;
+  }
+
+  __wx_page_pick__.active = true;
+  __wx_page_pick__.cards = cards.map(function (card, index) {
+    card.videoId = matched[index] || '';
+    return card;
+  });
+  __wx_page_pick_repaint__();
+  __wx_page_pick_build_bar__();
+  __wx_page_pick_update_bar__();
+
+  // 拦截卡片点击：默认行为是打开视频，点选模式下改为切换选中；按住 Alt 仍然打开。
+  __wx_page_pick__.docClick = function (event) {
+    if (!__wx_page_pick__.active) return;
+    var card = __wx_page_pick_find_card__(event.target);
+    if (!card) return;
+    if (event.altKey) return;
+    event.preventDefault();
+    event.stopPropagation();
+    if (event.stopImmediatePropagation) event.stopImmediatePropagation();
+    if (!card.videoId) {
+      __wx_log({ level: 'warn', msg: '⚠️ 这条内容未能匹配到下载数据，暂不可选' });
+      return;
+    }
+    var selected = !!__wx_batch_download_manager__.selectedItems[card.videoId];
+    __wx_batch_download_manager__.toggleSelect(card.videoId, !selected);
+    __wx_page_pick_repaint__();
+  };
+  document.addEventListener('click', __wx_page_pick__.docClick, true);
+
+  // 滚动加载的新卡片自动补上勾选圈
+  try {
+    var grid = nodes[0].parentNode;
+    if (grid && typeof MutationObserver === 'function') {
+      var refreshTimer = null;
+      __wx_page_pick__.observer = new MutationObserver(function () {
+        if (refreshTimer) return;
+        refreshTimer = setTimeout(function () {
+          refreshTimer = null;
+          __wx_page_pick_refresh__();
+        }, 200);
+      });
+      __wx_page_pick__.observer.observe(grid, { childList: true, subtree: true });
+    }
+  } catch (err) {
+    console.warn('[页面点选] 监听列表变化失败:', err);
+  }
+
+  __wx_log({ level: 'info', msg: '🖱️ 已进入页面点选：卡片 ' + cards.length + ' 个，匹配 ' + hit + ' 个，点击缩略图即可勾选（Alt+点击仍可打开视频）' });
+  return true;
+}
+
+function __wx_page_pick_exit__(keepSelection) {
+  if (__wx_page_pick__.docClick) {
+    document.removeEventListener('click', __wx_page_pick__.docClick, true);
+    __wx_page_pick__.docClick = null;
+  }
+  if (__wx_page_pick__.observer) {
+    __wx_page_pick__.observer.disconnect();
+    __wx_page_pick__.observer = null;
+  }
+  if (__wx_page_pick__.pollTimer) {
+    clearInterval(__wx_page_pick__.pollTimer);
+    __wx_page_pick__.pollTimer = null;
+  }
+  for (var i = 0; i < __wx_page_pick__.cards.length; i++) {
+    var card = __wx_page_pick__.cards[i];
+    if (card.badge && card.badge.parentNode) card.badge.parentNode.removeChild(card.badge);
+    card.el.style.outline = '';
+    card.el.style.outlineOffset = '';
+  }
+  __wx_page_pick__.cards = [];
+  if (__wx_page_pick__.bar && __wx_page_pick__.bar.parentNode) {
+    __wx_page_pick__.bar.parentNode.removeChild(__wx_page_pick__.bar);
+  }
+  __wx_page_pick__.bar = null;
+  __wx_page_pick__.countNode = null;
+  __wx_page_pick__.startBtn = null;
+  __wx_page_pick__.downloading = false;
+  __wx_page_pick__.active = false;
+  if (!keepSelection) {
+    __wx_batch_download_manager__.selectedItems = {};
+  }
 }
 
 console.log('[batch_download.js] 通用批量下载模块加载完成');
